@@ -237,3 +237,5 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 .qr-ex{min-width:0;overflow-wrap:anywhere}
 .backup-reminder{border-color:var(--blue)}
 #qrFooter:empty{display:none}
+
+.item .grow b.chain-food-name{white-space:normal;overflow-wrap:anywhere;line-height:1.3}

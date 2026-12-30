@@ -1,5 +1,5 @@
-const CACHE = 'fitia-v1.2.0';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './data.js', './foods.js', './foods/manifest.json', './foods/db-0.json', './foods/db-1.json', './foods/db-2.json', './foods/db-3.json', './foods/db-4.json', './foods/db-5.json', './foods/db-6.json', './foods/db-7.json', './foods/db-8.json', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
+const CACHE = 'fitia-v1.3.0';
+const ASSETS = ['./', './index.html', './styles.css', './app.js', './data.js', './foods.js', './foods/manifest.json', './foods/db-0.json', './foods/db-1.json', './foods/db-2.json', './foods/db-3.json', './foods/db-4.json', './foods/db-5.json', './foods/db-6.json', './foods/db-7.json', './foods/db-8.json', './foods/restaurantes.json', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(a => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

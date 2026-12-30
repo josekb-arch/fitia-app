@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -443,32 +443,37 @@ function foodSearchSheet(meal) {
 function foodRow(f) {
   const m = scaleFood(f, f.g);
   const fav = S.favorites.includes(f.n);
-  return '<div class="item" data-food="' + esc(f.n) + '"><div class="grow"><b>' + esc(f.n) + '</b><span>' + esc(f.u) + ' (' + f.g + ' g) · P ' + r1(m.p) + ' · C ' + r1(m.c) + ' · G ' + r1(m.f) + '</span></div><div class="kcal">' + r0(m.kcal) + '<small>kcal</small></div><button class="icon-btn" data-fav style="width:34px;height:34px">' + (fav ? '⭐' : '☆') + '</button></div>';
+  return '<div class="item" data-food="' + esc(f.n) + '"><div class="grow"><b' + (f.chain ? ' class="chain-food-name"' : '') + '>' + esc(f.n) + '</b><span>' + esc(f.chain && typeof chainServing === 'function' ? chainServing(f) : f.u + ' (' + f.g + ' g)') + ' · P ' + r1(m.p) + ' · C ' + r1(m.c) + ' · G ' + r1(m.f) + '</span></div><div class="kcal">' + r0(m.kcal) + '<small>kcal</small></div><button class="icon-btn" data-fav style="width:34px;height:34px">' + (fav ? '⭐' : '☆') + '</button></div>';
 }
 function toggleFav(n) { S.favorites = S.favorites.includes(n) ? S.favorites.filter(x => x !== n) : [n, ...S.favorites]; save(); }
 
 /* portion */
 function portionSheet(food, meal, editEntry) {
-  const units = [['porcion', food.u + ' (' + food.g + ' g)'], ['g', 'gramos']];
-  if (/taza/.test(food.u)) units.push(['taza', 'tazas (' + food.g / (food.u.startsWith('1/2') ? 0.5 : 1) + ' g)']);
+  const units = food.chain && typeof chainServing === 'function'
+    ? [['porcion', chainServing(food)]].concat(food.unknownWeight ? [] : [['g', food.liquid ? 'mililitros' : 'gramos']])
+    : [['porcion', food.u + ' (' + food.g + ' g)'], ['g', 'gramos']];
+  if (!food.chain && /taza/.test(food.u)) units.push(['taza', 'tazas (' + food.g / (food.u.startsWith('1/2') ? 0.5 : 1) + ' g)']);
   let qty = editEntry ? (editEntry.qty || 1) : 1, unit = editEntry ? (editEntry.unit || 'porcion') : 'porcion';
   if (editEntry && unit === 'g') qty = editEntry.grams;
   const gramsOf = () => unit === 'g' ? qty : unit === 'taza' ? qty * (food.g / (food.u.startsWith('1/2') ? 0.5 : 1)) : qty * food.g;
   const sh = openSheet(esc(food.n), '<div class="grid2"><div><label class="f">Cantidad</label><input class="inp" id="pq" type="number" inputmode="decimal" step="0.25" min="0" value="' + qty + '"></div><div><label class="f">Unidad</label><select class="inp" id="pu">' + units.map(u => '<option value="' + u[0] + '"' + (u[0] === unit ? ' selected' : '') + '>' + esc(u[1]) + '</option>').join('') + '</select></div></div>' +
     '<label class="f">Comida</label><div class="seg" id="pm">' + MEALS.map(m => '<button data-m="' + m[0] + '" class="' + (m[0] === (editEntry ? editEntry.meal : meal) ? 'on' : '') + '">' + m[1] + '</button>').join('') + '</div>' +
-    '<div class="card" style="margin-top:14px" id="pcalc"></div><div class="small muted">Valores aproximados por cada 100 g: ' + food.k + ' kcal · P ' + food.p + ' · C ' + food.cb + ' · G ' + food.f + '</div>',
+    '<div class="card" style="margin-top:14px" id="pcalc"></div><div class="small muted">' + (food.chain
+    ? 'Por porción: ' + r0(scaleFood(food, food.g).kcal) + ' kcal · P ' + r1(scaleFood(food, food.g).p) + ' · C ' + r1(scaleFood(food, food.g).c) + ' · G ' + r1(scaleFood(food, food.g).f) + '<br>' +
+      (['oxxo','seveneleven'].includes(food.chain.id) ? 'Valores de la etiqueta del producto, según Open Food Facts.' : 'Valores según la información publicada por ' + esc(food.chain.name) + ' (' + esc(food.chain.country) + ').') + ' Pueden variar por país y sucursal.'
+    : 'Valores aproximados por cada 100 g: ' + food.k + ' kcal · P ' + food.p + ' · C ' + food.cb + ' · G ' + food.f) + '</div>',
     { footer: (editEntry ? '<button class="btn danger" id="pdel">Eliminar</button>' : '') + '<button class="btn primary block" id="padd">' + (editEntry ? 'Guardar cambios' : 'Agregar') + '</button>' });
   let selMeal = editEntry ? editEntry.meal : meal;
   const draw = () => {
     qty = num($('#pq', sh.el).value, 0); unit = $('#pu', sh.el).value;
     const g = gramsOf(), m = scaleFood(food, g);
-    $('#pcalc', sh.el).innerHTML = '<div class="between"><b>' + r0(g) + ' g</b><b style="font-size:22px">' + r0(m.kcal) + ' kcal</b></div><div class="grid3" style="margin-top:10px"><div class="stat"><b>' + r1(m.p) + '</b><span>Proteína</span></div><div class="stat"><b>' + r1(m.c) + '</b><span>Carbs</span></div><div class="stat"><b>' + r1(m.f) + '</b><span>Grasa</span></div></div><div class="grid3" style="margin-top:8px"><div class="stat"><b>' + r1(m.fi) + '</b><span>Fibra</span></div><div class="stat"><b>' + r1(m.az) + '</b><span>Azúcar</span></div><div class="stat"><b>' + r0(m.na) + '</b><span>Sodio mg</span></div></div>';
+    $('#pcalc', sh.el).innerHTML = '<div class="between"><b>' + (food.chain && food.unknownWeight ? r1(g / food.g) + (g / food.g === 1 ? ' porción' : ' porciones') : r0(g) + (food.chain && food.liquid ? ' ml' : ' g')) + '</b><b style="font-size:22px">' + r0(m.kcal) + ' kcal</b></div><div class="grid3" style="margin-top:10px"><div class="stat"><b>' + r1(m.p) + '</b><span>Proteína</span></div><div class="stat"><b>' + r1(m.c) + '</b><span>Carbs</span></div><div class="stat"><b>' + r1(m.f) + '</b><span>Grasa</span></div></div><div class="grid3" style="margin-top:8px"><div class="stat"><b>' + (food.chain && food.fi == null ? '—' : r1(m.fi)) + '</b><span>Fibra</span></div><div class="stat"><b>' + (food.chain && food.az == null ? '—' : r1(m.az)) + '</b><span>Azúcar</span></div><div class="stat"><b>' + (food.chain && food.na == null ? '—' : r0(m.na)) + '</b><span>Sodio mg</span></div></div>';
   };
   $('#pq', sh.el).oninput = draw; $('#pu', sh.el).onchange = draw;
   $$('#pm button', sh.el).forEach(b => b.onclick = () => { selMeal = b.dataset.m; $$('#pm button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
   $('#padd', sh.el).onclick = () => {
     const g = gramsOf(); if (g <= 0) { toast('Pon una cantidad'); return; }
-    const label = unit === 'g' ? r0(g) + ' g' : unit === 'taza' ? qty + ' taza(s)' : qty + ' × ' + food.u;
+    const label = unit === 'g' ? r0(g) + (food.chain && food.liquid ? ' ml' : ' g') : unit === 'taza' ? qty + ' taza(s)' : qty + ' × ' + food.u;
     if (editEntry) { Object.assign(editEntry, entryFromFood(food, g, selMeal, label), { qty, unit, id: editEntry.id }); save(); }
     else addFoodEntry(SEL_DATE, { ...entryFromFood(food, g, selMeal, label), qty, unit });
     save(); closeAllSheets(); render(); toast(editEntry ? 'Actualizado' : 'Agregado a ' + mealName(selMeal));
@@ -690,14 +695,17 @@ function recipeSheet(done) {
   const ing = [];
   const sh = openSheet('Nueva receta', '<label class="f">Nombre de la receta</label><input class="inp" id="rn" placeholder="Ej. Licuado de proteína"><label class="f">Buscar ingrediente</label><input class="inp" id="rq" placeholder="Ej. plátano"><div class="list" id="rres"></div><div class="section-title"><h2>Ingredientes</h2></div><div class="list" id="ring"></div><div class="grid2"><div><label class="f">Porciones que rinde</label><input class="inp" id="rserv" type="number" value="1" min="1"></div></div><div class="card" id="rtot" style="margin-top:12px"></div>', { footer: '<button class="btn primary block" id="rok">Guardar receta</button>' });
   const draw = () => {
-    $('#ring', sh.el).innerHTML = ing.length ? ing.map((x, i) => '<div class="item"><div class="grow"><b>' + esc(x.f.n) + '</b><span>' + x.g + ' g</span></div><div class="kcal">' + r0(scaleFood(x.f, x.g).kcal) + '<small>kcal</small></div><button class="icon-btn" data-rm="' + i + '" style="width:32px;height:32px">✕</button></div>').join('') : '<div class="empty">Agrega ingredientes</div>';
+    $('#ring', sh.el).innerHTML = ing.length ? ing.map((x, i) => '<div class="item"><div class="grow"><b>' + esc(x.f.n) + '</b><span>' + (x.f.chain && x.f.unknownWeight ? r1(x.g / x.f.g) + ' porción(es)' : x.g + (x.f.chain && x.f.liquid ? ' ml' : ' g')) + '</span></div><div class="kcal">' + r0(scaleFood(x.f, x.g).kcal) + '<small>kcal</small></div><button class="icon-btn" data-rm="' + i + '" style="width:32px;height:32px">✕</button></div>').join('') : '<div class="empty">Agrega ingredientes</div>';
     const serv = Math.max(1, num($('#rserv', sh.el).value, 1));
     const tot = { kcal: 0, p: 0, c: 0, f: 0 }; let grams = 0;
     ing.forEach(x => { const m = scaleFood(x.f, x.g); tot.kcal += m.kcal; tot.p += m.p; tot.c += m.c; tot.f += m.f; grams += x.g; });
     $('#rtot', sh.el).innerHTML = '<b>Por porción:</b> ' + r0(tot.kcal / serv) + ' kcal · P ' + r1(tot.p / serv) + ' · C ' + r1(tot.c / serv) + ' · G ' + r1(tot.f / serv) + ' <span class="muted small">(' + r0(grams / serv) + ' g)</span>';
   };
-  $('#rq', sh.el).oninput = () => { const q = norm($('#rq', sh.el).value.trim()); $('#rres', sh.el).innerHTML = q ? allFoods().filter(f => norm(f.n).includes(q)).slice(0, 6).map(f => '<div class="item" data-add="' + esc(f.n) + '"><div class="grow"><b>' + esc(f.n) + '</b><span>' + esc(f.u) + ' · ' + f.g + ' g</span></div><span>＋</span></div>').join('') : ''; };
-  $('#rres', sh.el).onclick = (e) => { const r = e.target.closest('[data-add]'); if (!r) return; const f = foodByName(r.dataset.add); const g = prompt('¿Cuántos gramos de ' + f.n + '?', f.g); if (g === null) return; ing.push({ f, g: num(g, f.g) }); $('#rq', sh.el).value = ''; $('#rres', sh.el).innerHTML = ''; draw(); };
+  $('#rq', sh.el).oninput = () => { const q = norm($('#rq', sh.el).value.trim()); $('#rres', sh.el).innerHTML = q ? allFoods().filter(f => norm(f.n).includes(q)).slice(0, 6).map(f => '<div class="item" data-add="' + esc(f.n) + '"><div class="grow"><b>' + esc(f.n) + '</b><span>' + esc(f.chain ? chainServing(f) : f.u + ' · ' + f.g + ' g') + '</span></div><span>＋</span></div>').join('') : ''; };
+  $('#rres', sh.el).onclick = (e) => { const r = e.target.closest('[data-add]'); if (!r) return; const f = foodByName(r.dataset.add); let g;
+    if (f.chain && f.unknownWeight) { const portions = prompt('¿Cuántas porciones de ' + f.n + '?', 1); if (portions === null) return; g = num(portions, 1) * f.g; }
+    else { const amount = prompt('¿Cuántos ' + (f.chain && f.liquid ? 'mililitros' : 'gramos') + ' de ' + f.n + '?', f.g); if (amount === null) return; g = num(amount, f.g); }
+    ing.push({ f, g: num(g, f.g) }); $('#rq', sh.el).value = ''; $('#rres', sh.el).innerHTML = ''; draw(); };
   $('#ring', sh.el).onclick = (e) => { const b = e.target.closest('[data-rm]'); if (b) { ing.splice(+b.dataset.rm, 1); draw(); } };
   $('#rserv', sh.el).oninput = draw;
   $('#rok', sh.el).onclick = () => {
@@ -2201,7 +2209,8 @@ function openSettings() {
     '<p class="small muted">Los recordatorios se muestran mientras FitIA está abierta (o instalada y en segundo plano, según el teléfono). En iPhone requieren instalar la app en la pantalla de inicio y iOS 16.4 o superior.</p>' +
     '<hr class="sep"><h3>📲 Instalar FitIA</h3><p class="small muted">iPhone: abre en Safari → Compartir → "Agregar a inicio". Android: Chrome → menú ⋮ → "Instalar app" o "Agregar a pantalla principal". Después funciona sin internet.</p>' +
     '<hr class="sep"><h3 style="margin-bottom:8px">💾 Datos y respaldos</h3>' + backupSettingsHtml() + '<button class="btn danger block" id="delAll">🗑️ Borrar datos</button>' +
-    'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted">Base de alimentos: USDA FoodData Central (dominio público) y productos de Open Food Facts (datos abiertos bajo licencia ODbL). Las calorías de actividades se estiman con valores MET.</p>');
+    'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted">Base de alimentos: USDA FoodData Central (dominio público) y productos de Open Food Facts (datos abiertos bajo licencia ODbL). Las calorías de actividades se estiman con valores MET.</p><div id="restaurantCredits"></div>');
+  loadFoodDB().then(() => { const box = $('#restaurantCredits', sh.el); if (box) box.innerHTML = restaurantCredits(); });
   $('#remAgua', sh.el).value = String(rm.aguaCada || 2);
   $$('#themeSeg button', sh.el).forEach(b => b.onclick = () => { st.theme = b.dataset.v; save(); applyTheme(); $$('#themeSeg button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
   $('#swSound', sh.el).onclick = (e) => { st.sound = !st.sound; save(); e.currentTarget.classList.toggle('on', st.sound); };

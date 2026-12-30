@@ -2,13 +2,66 @@
 const FOODB = { state: 'idle', foods: [], cats: [], byName: new Map(), index: null, promise: null, vocab: null };
 
 function foodFromRow(r, cats, i) {
-  return { n: r[0], c: cats[r[1]] || 'Otros', u: r[2], g: r[3], k: r[4], p: r[5], cb: r[6], f: r[7], fi: r[8], az: r[9], na: r[10], en: r[11] || '', x: true, ord: i };
+  const f = { n: r[0], c: cats[r[1]] || 'Otros', u: r[2], g: r[3], k: r[4], p: r[5], cb: r[6], f: r[7], fi: r[8], az: r[9], na: r[10], en: r[11] || '', x: true, ord: i };
+  if (r.length > 12 && FOODB.chains && FOODB.chains[r[12]]) {
+    f.chain = FOODB.chains[r[12]];
+    f.chainOrder = FOODB.chainOrders[r[12]] = (FOODB.chainOrders[r[12]] || 0) + 1;
+    f.unknownWeight = !!(r[13] & 1);
+    f.liquid = !!(r[13] & 2);
+  }
+  return f;
 }
+
+function chainServing(f) {
+  const weight = f.unknownWeight || f.liquid ? '' : ' (' + f.g + ' g)';
+  if (weight && f.u.includes(f.g + ' g')) return f.u;
+  return f.u + weight;
+}
+function compactFood(s) { return norm(s).replace(/[^a-z0-9]/g, ''); }
+const CHAIN_QUERY_ALIASES = {
+  mcdonalds:['mc','mcdonalds','mcdonald'], burgerking:['bk'], carlsjr:['carls'],
+  dominos:['domino'], seveneleven:['seven eleven','7 eleven','711','7select'],
+  pandaexpress:['panda'], krispykreme:['krispy'], tgifridays:['fridays'],
+  baskinrobbins:['baskin'], dairyqueen:['dq'], kfc:['kentucky'], oxxo:['andatti']
+};
+function chainMatch(query) {
+  const toks = fTokens(norm(query).replace(/['’]/g, ''));
+  if (!toks.length || !FOODB.chains) return null;
+  let best = null;
+  for (const c of FOODB.chains) {
+    const names = [c.name].concat(CHAIN_QUERY_ALIASES[c.id] || []);
+    for (const name of names) {
+      const key = compactFood(name);
+      let joined = '';
+      for (let i = 0; i < Math.min(toks.length, 4); i++) {
+        joined += toks[i];
+        if (joined.length < 2) continue;
+        const exact = joined === key;
+        const generic = ['taco','tacos','pizza','burger','burgers','little','cold','dairy','buffalo','papa','coffee','chicken','five','johnny','auntie'];
+        const prefix = joined.length >= 4 && !generic.includes(joined) && key.startsWith(joined) && i === toks.length - 1;
+        if (exact || prefix) {
+          const score = (exact ? 100 : 0) + joined.length;
+          if (!best || score > best.score) best = { chains:[c.id], count:i+1, score };
+          else if (score === best.score && !best.chains.includes(c.id)) best.chains.push(c.id);
+        }
+      }
+    }
+  }
+  return best;
+}
+function restaurantCredits() {
+  const cs = FOODB.chains || [];
+  const rows = cs.map(c => '<li><b>' + esc(c.name) + '</b> (' + esc(c.country) + '): ' + c.sources.map(s => '<a href="' + esc(s.url) + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">' + esc(s.name) + '</a>').join(' · ') + '</li>').join('');
+  return '<details class="small muted" style="margin-top:10px"><summary>Fuentes de restaurantes y cadenas</summary><p>Valores según la información publicada por cada cadena. Oxxo y 7-Eleven incluyen productos de marca propia cuyas etiquetas están registradas en Open Food Facts. Los menús y las porciones pueden variar por país y sucursal.</p><ul style="padding-left:20px">' + rows + '</ul></details>';
+}
+
 function loadFoodDB() {
   if (FOODB.promise) return FOODB.promise;
   FOODB.state = 'loading';
   FOODB.promise = fetch('foods/manifest.json').then(r => { if (!r.ok) throw new Error('manifest'); return r.json(); }).then(m => {
     FOODB.cats = m.cats || [];
+    FOODB.chains = m.chains || [];
+    FOODB.chainOrders = {};
     return Promise.all(m.shards.map(s => fetch('foods/' + s).then(r => { if (!r.ok) throw new Error('shard'); return r.json(); })));
   }).then(parts => {
     const out = [];
@@ -30,6 +83,7 @@ function buildFoodIndex() {
     const nn = norm(f.n);
     const words = fTokens(f.n);
     const alias = f.en ? fTokens(f.en) : [];
+    if (f.chain) alias.push(compactFood(f.chain.name), ...fTokens(f.chain.aliases));
     docs.push({ f, tier, nn, words, alias, cat: norm(f.c) });
   };
   FOODS.forEach(f => add(f, 0));
@@ -100,25 +154,50 @@ function searchFoods(query, opts = {}) {
   if (!FOODB.index) buildFoodIndex();
   const q = norm(query).trim();
   if (!q) return [];
-  const toks = fTokens(q);
+  let toks = fTokens(q);
   if (!toks.length) return [];
   const limit = opts.limit || 60;
+  const cm = chainMatch(query);
+  if (cm) toks = [fTokens(q.replace(/['’]/g, '')).slice(0, cm.count).join(' ')].concat(fTokens(q.replace(/['’]/g, '')).slice(cm.count));
+  const searchToks = cm ? fTokens(q) : toks;
   const run = (useFuzzy) => {
     const fz = useFuzzy ? toks.map(t => fuzzyWords(t)) : null;
     const res = [];
     for (const d of FOODB.index) {
+      if (opts.chain && (!d.f.chain || d.f.chain.id !== opts.chain)) continue;
       let s = 0, ok = true;
-      for (let i = 0; i < toks.length; i++) {
-        const ts = tokenScore(d, toks[i], fz ? fz[i] : null);
-        if (!ts) { ok = false; break; }
-        s += ts;
+      const isChain = !!(cm && d.f.chain && cm.chains.includes(d.f.chain.id));
+      if (isChain) {
+        const rest = toks.slice(1);
+        s = 180 + 60 * Math.max(0, 1 - (d.f.chainOrder || 0) / 100);
+        for (const t of rest) {
+          const ts = tokenScore(d, t, useFuzzy ? fuzzyWords(t) : null);
+          if (!ts) { ok = false; break; }
+          s += ts;
+        }
+        if (rest.length) {
+          const short = norm(d.f.n.split(' · ').slice(1).join(' · '));
+          const rq = rest.join(' ');
+          if (short === rq || norm(d.f.en) === rq) s += 80;
+        }
+      } else {
+        for (let i = 0; i < searchToks.length; i++) {
+          const ts = tokenScore(d, searchToks[i], fz ? (cm ? fuzzyWords(searchToks[i]) : fz[i]) : null);
+          if (!ts) { ok = false; break; }
+          s += ts;
+        }
       }
       if (!ok) continue;
       if (d.nn === q) s += 200;
       else if (d.nn.startsWith(q)) s += 80;
       else if (d.nn.includes(q)) s += 30;
       s += d.tier === 0 ? 45 : d.tier === 1 ? 8 : 0;
-      s -= Math.min(20, d.nn.length / 6);
+      if (!cm && d.f.chain) {
+        const short = norm(d.f.n.split(' · ').slice(1).join(' · '));
+        if (short === q || norm(d.f.en) === q) s += 320;
+        else if (toks.every(t => fTokens(short).includes(t))) s += 55 + (short.includes('grande') ? 8 : 0) + Math.max(0, 12 - (d.f.chainOrder || 0) / 10);
+      }
+      s -= isChain && toks.length === 1 ? 0 : Math.min(20, d.nn.length / 6);
       res.push({ f: d.f, s, tier: d.tier });
     }
     res.sort((a, b) => b.s - a.s || a.f.n.length - b.f.n.length);
@@ -186,13 +265,14 @@ function rememberOnline(n) {
 /* ---------- pantalla de búsqueda ---------- */
 foodSearchSheet = function (meal) {
   CUR_MEAL = meal || CUR_MEAL;
-  const cats = ['Todos', ...new Set(FOODS.map(f => f.c).concat(FOODB.cats.filter(c => !FOODS.some(f => f.c === c))))];
+  const cats = ['Todos', 'Restaurantes', ...new Set(FOODS.map(f => f.c).concat(FOODB.cats.filter(c => !FOODS.some(f => f.c === c))))].filter((c,i,a)=>a.indexOf(c)===i);
   const total = () => FOODS.length + FOODB.foods.length;
-  const sh = openSheet('Buscar alimento', '<input class="inp" id="fq" placeholder="Busca: taco, plátano, pizza, Bimbo…" autocomplete="off"><div class="chips" id="fcats" style="margin-top:10px"><button class="chip on" data-ftab="rec">Recientes</button><button class="chip" data-ftab="fav">⭐ Favoritos</button><button class="chip" data-ftab="mine">Míos</button>' + cats.map(c => '<button class="chip" data-fcat="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div><div class="small muted" style="margin:4px 0">Agregar a: <select id="fmeal" class="inp" style="width:auto;display:inline-block;padding:6px 8px">' + MEALS.map(m => '<option value="' + m[0] + '"' + (m[0] === CUR_MEAL ? ' selected' : '') + '>' + m[1] + '</option>').join('') + '</select> · <span id="fcount">' + total().toLocaleString('es-MX') + ' alimentos sin conexión</span></div><div class="list" id="fres"></div><div id="fon"></div>');
-  let tab = 'rec', cat = null, seq = 0, deb = null, ctl = null;
+  const sh = openSheet('Buscar alimento', '<input class="inp" id="fq" placeholder="Busca: taco, Starbucks, Big Mac, pizza…" autocomplete="off"><div class="chips" id="fcats" style="margin-top:10px"><button class="chip on" data-ftab="rec">Recientes</button><button class="chip" data-ftab="fav">⭐ Favoritos</button><button class="chip" data-ftab="mine">Míos</button>' + ['Restaurantes'].concat(cats.filter(c => c !== 'Restaurantes')).map(c => '<button class="chip" data-fcat="' + esc(c) + '">' + (c === 'Restaurantes' ? '🍔 Restaurantes' : esc(c)) + '</button>').join('') + '</div><div class="small muted" style="margin:4px 0">Agregar a: <select id="fmeal" class="inp" style="width:auto;display:inline-block;padding:6px 8px">' + MEALS.map(m => '<option value="' + m[0] + '"' + (m[0] === CUR_MEAL ? ' selected' : '') + '>' + m[1] + '</option>').join('') + '</select> · <span id="fcount">' + total().toLocaleString('es-MX') + ' alimentos sin conexión</span></div><div class="list" id="fres"></div><div id="fon"></div>');
+  let tab = 'rec', cat = null, seq = 0, deb = null, ctl = null, chain = '', visible = 80;
   const rowHtml = (f) => foodRow(f) + '';
   const drawOnline = (q, mySeq) => {
     const box = $('#fon', sh.el); if (!box) return;
+    if (cat === 'Restaurantes') { box.innerHTML = ''; return; }
     if (!q || q.length < 2 || !isOnline()) { box.innerHTML = ''; return; }
     box.innerHTML = '<div class="section-title"><h2>🌐 Productos en línea</h2></div><div class="small muted" id="fonmsg">Buscando en Open Food Facts…</div><div class="list" id="fonres"></div>';
     clearTimeout(deb);
@@ -219,10 +299,44 @@ foodSearchSheet = function (meal) {
     const q = norm(raw);
     const mySeq = ++seq;
     let list, note = '';
+    const chainNotice = '<div class="small muted" style="margin:8px 0">Valores según la información publicada por cada cadena (Oxxo y 7-Eleven: etiquetas en Open Food Facts). Pueden variar por país y sucursal.</div>';
+    if (cat === 'Restaurantes') {
+      const cs = FOODB.chains || [];
+      const counts = {};
+      FOODB.foods.forEach(f => { if (f.chain) counts[f.chain.id] = (counts[f.chain.id] || 0) + 1; });
+      if (!chain) {
+        if (FOODB.state === 'loading' || FOODB.state === 'idle') note = '<div class="small muted">Cargando restaurantes…</div>';
+        else if (FOODB.state === 'error') note = '<div class="small muted">No se pudo cargar la lista de restaurantes.</div>';
+        if (!q) {
+          $('#fres', sh.el).innerHTML = chainNotice + note + '<div class="list">' + cs.map(c => '<button class="item" data-chain="' + esc(c.id) + '" style="width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer"><div class="grow"><b>' + esc(c.name) + '</b><span>' + (counts[c.id] || 0) + ' productos · ' + esc(c.country) + '</span></div><span>›</span></button>').join('') + '</div>';
+          drawOnline('', mySeq); return;
+        }
+      }
+      const selected = cs.find(c => c.id === chain);
+      note = '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;margin:10px 0 4px"><button class="btn sm" data-chain="">← Todas las cadenas</button><b>' + esc(selected ? selected.name : 'Resultados de restaurantes') + '</b></div>' + chainNotice;
+      if (selected) {
+        note += '<div class="small muted" style="margin-bottom:8px">Origen de los datos: ' + esc(selected.country) + (selected.country !== 'México' ? ' · La receta en México puede ser diferente.' : '') + '</div>';
+      }
+      if (q) {
+        if (chain) {
+          list = FOODB.foods.filter(f => f.chain && f.chain.id === chain);
+          const ts = fTokens(q);
+          const found = searchFoods(raw, {chain, limit:2000});
+          list = found.length ? found : list.filter(f => ts.every(t => norm(f.n + ' ' + f.en).includes(t)));
+        } else list = FOODB.foods.filter(f => f.chain && fTokens(q).every(t => fTokens(f.n + ' ' + f.en + ' ' + f.chain.aliases).some(w => w.startsWith(t))));
+      } else list = FOODB.foods.filter(f => f.chain && f.chain.id === chain);
+      if (selected && !q) {
+        $('#fq', sh.el).placeholder = 'Buscar en ' + selected.name + '…';
+      }
+      const more = list.length > visible ? '<button class="btn block" data-more style="margin-top:10px">Ver más (' + (list.length - visible) + ' restantes)</button>' : '';
+      $('#fres', sh.el).innerHTML = note + (list.length ? list.slice(0,visible).map(f => foodRow(f)).join('') + more : '<div class="empty">Sin resultados en restaurantes.</div>');
+      drawOnline('', mySeq); return;
+    }
     if (q) {
       const mine = S.customFoods.concat(S.recipes).filter(f => norm(f.n).includes(q));
       list = mine.concat(searchFoods(raw, { limit: 80 }));
-      if (FOODB.state !== 'ready') note = FOODB.state === 'error' ? '<div class="small muted">La base ampliada no se pudo cargar; se muestran los alimentos básicos.</div>' : '<div class="small muted">Cargando base ampliada de alimentos…</div>';
+      if (list.some(f => f.chain)) note = chainNotice;
+      if (FOODB.state !== 'ready') note += FOODB.state === 'error' ? '<div class="small muted">La base ampliada no se pudo cargar; se muestran los alimentos básicos.</div>' : '<div class="small muted">Cargando base ampliada de alimentos…</div>';
     }
     else if (tab === 'rec') list = S.recents.map(foodByName).filter(Boolean);
     else if (tab === 'fav') list = S.favorites.map(foodByName).filter(Boolean);
@@ -233,10 +347,14 @@ foodSearchSheet = function (meal) {
     $('#fres', sh.el).innerHTML = note + (list.length ? list.slice(0, 80).map(f => foodRow(f)).join('') : '<div class="empty">Sin resultados. Puedes crear un alimento propio en "Mis alimentos".</div>');
     drawOnline(raw, mySeq);
   };
-  $('#fq', sh.el).oninput = draw;
+  $('#fq', sh.el).oninput = () => { visible = 80; draw(); };
   $('#fmeal', sh.el).onchange = (e) => CUR_MEAL = e.target.value;
-  $$('.chip', sh.el).forEach(c => c.onclick = () => { $$('.chip', sh.el).forEach(x => x.classList.remove('on')); c.classList.add('on'); if (c.dataset.ftab) { tab = c.dataset.ftab; cat = null; } else { cat = c.dataset.fcat; tab = 'cat'; } $('#fq', sh.el).value = ''; draw(); });
-  $('#fres', sh.el).onclick = (e) => { const row = e.target.closest('[data-food]'); if (!row) return; if (e.target.closest('[data-fav]')) { toggleFav(row.dataset.food); draw(); return; } const f = foodByName(row.dataset.food); if (f) portionSheet(f, CUR_MEAL); };
+  $$('.chip', sh.el).forEach(c => c.onclick = () => { $$('.chip', sh.el).forEach(x => x.classList.remove('on')); c.classList.add('on'); chain = ''; visible = 80; $('#fq', sh.el).placeholder = 'Busca: taco, Starbucks, Big Mac, pizza…'; if (c.dataset.ftab) { tab = c.dataset.ftab; cat = null; } else { cat = c.dataset.fcat; tab = 'cat'; } $('#fq', sh.el).value = ''; draw(); });
+  $('#fres', sh.el).onclick = (e) => {
+    const cb = e.target.closest('[data-chain]');
+    if (cb) { chain = cb.dataset.chain; visible = 80; $('#fq', sh.el).value = ''; $('#fq', sh.el).placeholder = 'Busca: taco, Starbucks, Big Mac, pizza…'; draw(); return; }
+    if (e.target.closest('[data-more]')) { visible += 80; draw(); return; }
+    const row = e.target.closest('[data-food]'); if (!row) return; if (e.target.closest('[data-fav]')) { toggleFav(row.dataset.food); draw(); return; } const f = foodByName(row.dataset.food); if (f) portionSheet(f, CUR_MEAL); };
   $('#fon', sh.el).onclick = (e) => { const row = e.target.closest('[data-food]'); if (!row) return; rememberOnline(row.dataset.food); if (e.target.closest('[data-fav]')) { toggleFav(row.dataset.food); const f = foodByName(row.dataset.food); if (f) row.outerHTML = foodRow(f); return; } const f = foodByName(row.dataset.food); if (f) portionSheet(f, CUR_MEAL); };
   if (FOODB.state !== 'ready') loadFoodDB().then(() => { if ($('#fcount', sh.el)) { $('#fcount', sh.el).textContent = total().toLocaleString('es-MX') + ' alimentos sin conexión'; draw(); } });
   draw();
@@ -250,7 +368,7 @@ document.addEventListener('input', (e) => {
   setTimeout(() => {
     const box = document.getElementById('rres'); if (!box || e.target.value.trim() !== q) return;
     const list = searchFoods(q, { limit: 8 });
-    box.innerHTML = list.map(f => '<div class="item" data-add="' + esc(f.n) + '"><div class="grow"><b>' + esc(f.n) + '</b><span>' + esc(f.u) + ' · ' + f.g + ' g</span></div><span>＋</span></div>').join('');
+    box.innerHTML = list.map(f => '<div class="item" data-add="' + esc(f.n) + '"><div class="grow"><b>' + esc(f.n) + '</b><span>' + esc(f.chain ? chainServing(f) : f.u + ' · ' + f.g + ' g') + '</span></div><span>＋</span></div>').join('');
   }, 0);
 });
 
