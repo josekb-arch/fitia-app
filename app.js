@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -443,7 +443,7 @@ function foodSearchSheet(meal) {
 function foodRow(f) {
   const m = scaleFood(f, f.g);
   const fav = S.favorites.includes(f.n);
-  return '<div class="item" data-food="' + esc(f.n) + '"><div class="grow"><b>' + esc(f.n) + '</b><span>' + esc(f.u) + ' (' + f.g + ' g) · P ' + r1(m.p) + ' · C ' + r1(m.c) + ' · G ' + r1(m.f) + '</span></div><div class="kcal">' + r0(m.k) + '<small>kcal</small></div><button class="icon-btn" data-fav style="width:34px;height:34px">' + (fav ? '⭐' : '☆') + '</button></div>';
+  return '<div class="item" data-food="' + esc(f.n) + '"><div class="grow"><b>' + esc(f.n) + '</b><span>' + esc(f.u) + ' (' + f.g + ' g) · P ' + r1(m.p) + ' · C ' + r1(m.c) + ' · G ' + r1(m.f) + '</span></div><div class="kcal">' + r0(m.kcal) + '<small>kcal</small></div><button class="icon-btn" data-fav style="width:34px;height:34px">' + (fav ? '⭐' : '☆') + '</button></div>';
 }
 function toggleFav(n) { S.favorites = S.favorites.includes(n) ? S.favorites.filter(x => x !== n) : [n, ...S.favorites]; save(); }
 
@@ -750,6 +750,8 @@ function parseLegacyTarget(v) {
 }
 function defaultLogType(name) {
   const n = norm(name);
+  const libA = exByName(name);
+  if (libA && libA.lt) return libA.lt;
   if (/costal|sombra de boxeo|sombra con desplazamientos|manoplas|saco pesado/.test(n)) return 'rounds';
   if (/^(carrera|trote|caminata rapida|natacion|bicicleta al aire libre)$/.test(n)) return 'distance';
   if (/^(plancha|plancha lateral|hollow hold)$/.test(n) || /saltar la cuerda|bicicleta estatica|eliptica|caminadora|escaladora|estiramiento/.test(n)) return 'time';
@@ -847,6 +849,8 @@ function exerciseMet(name, fallback = 5) {
   return hit ? hit[1] : fallback;
 }
 const MET_OPTIONS = [[5, 'Fuerza / mixto'], [9, 'Box con costal'], [7, 'Box de sombra'], [10, 'Saltar la cuerda'], [8, 'Correr'], [4, 'Caminar'], [7, 'Bicicleta'], [8, 'Natación'], [3, 'Movilidad / yoga']];
+/* actividades al aire libre y deportes de la biblioteca, para la actividad general del entreno libre */
+EXERCISES.filter(e => e.grp).forEach(e => MET_OPTIONS.push([e.met, e.n]));
 function setSeconds(s, type) {
   if (num(s.time) > 0) return num(s.time);
   if (num(s.dist) > 0) return num(s.dist) / 1000 * 600;
@@ -2197,7 +2201,7 @@ function openSettings() {
     '<p class="small muted">Los recordatorios se muestran mientras FitIA está abierta (o instalada y en segundo plano, según el teléfono). En iPhone requieren instalar la app en la pantalla de inicio y iOS 16.4 o superior.</p>' +
     '<hr class="sep"><h3>📲 Instalar FitIA</h3><p class="small muted">iPhone: abre en Safari → Compartir → "Agregar a inicio". Android: Chrome → menú ⋮ → "Instalar app" o "Agregar a pantalla principal". Después funciona sin internet.</p>' +
     '<hr class="sep"><h3 style="margin-bottom:8px">💾 Datos y respaldos</h3>' + backupSettingsHtml() + '<button class="btn danger block" id="delAll">🗑️ Borrar datos</button>' +
-    '<p class="small muted" style="margin-top:14px">FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p>');
+    'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted">Base de alimentos: USDA FoodData Central (dominio público) y productos de Open Food Facts (datos abiertos bajo licencia ODbL). Las calorías de actividades se estiman con valores MET.</p>');
   $('#remAgua', sh.el).value = String(rm.aguaCada || 2);
   $$('#themeSeg button', sh.el).forEach(b => b.onclick = () => { st.theme = b.dataset.v; save(); applyTheme(); $$('#themeSeg button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
   $('#swSound', sh.el).onclick = (e) => { st.sound = !st.sound; save(); e.currentTarget.classList.toggle('on', st.sound); };
@@ -2465,7 +2469,7 @@ try { if (localStorage.getItem(LS_KEY) && S.workoutSchema === 2) save(); } catch
 /* ===================== rutina rápida con IA ===================== */
 const QR_FOCUS = [
   ['box','🥊 Box'],['pecho','Pecho'],['espalda','Espalda'],['piernas','Piernas'],['brazos','Brazos'],
-  ['hombro','Hombros'],['abdomen','Abdomen'],['full','Full body'],['cardio','Cardio'],['hiit','HIIT'],['calistenia','Calistenia']
+  ['hombro','Hombros'],['abdomen','Abdomen'],['full','Full body'],['cardio','Cardio'],['hiit','HIIT'],['calistenia','Calistenia'],['aire','🌳 Aire libre'],['deportes','⚽ Deportes']
 ];
 function qrButton() {
   return '<button class="qr-launch" data-act="quick-routine"><span class="qr-icon">✨</span><span><b>Rutina con IA</b><small>Elige tiempo y qué quieres entrenar. Nosotros armamos lo demás.</small></span><span class="qr-arrow">›</span></button>';
@@ -2491,6 +2495,7 @@ function qrEquipment(e, cfg) {
 }
 function qrAllowed(e) {
   if (!e || e.m === 'Movilidad') return false;
+  if (qrSafe() && /Escalada|Esquí|Snowboard|Lucha|Rugby|Hockey/.test(e.n) && (S.profile.level || 'principiante') === 'principiante') return false;
   const beginner = (S.profile.level || 'principiante') === 'principiante';
   const advanced = /Muscle-up|Pistol squat|Salto al cajón|L-sit|Flexiones explosivas|Jumping lunges|Sprints|Peso muerto convencional|Sentadilla frontal|Remo al mentón|Rueda abdominal|Gancho al hígado/;
   if ((qrSafe() || beginner) && advanced.test(e.n)) return false;
@@ -2513,6 +2518,8 @@ function qrPool(focus, cfg) {
       case 'full': return ['Pecho','Espalda','Piernas','Glúteos','Hombros','Core'].includes(e.m);
       case 'cardio': return e.m === 'Cardio' && !['Sprints','Burpees'].includes(e.n);
       case 'hiit': return ['Jumping jacks','Burpees','Rodillas arriba','Talones al glúteo','Escaladores','Saltos de tijera laterales','Skipping','Mountain climbers','Sentadilla con salto','Sprints','Burpee de boxeador','Bear crawl'].includes(e.n);
+      case 'aire': return e.grp === 'aire';
+      case 'deportes': return e.grp === 'deporte';
       case 'calistenia': return e.m === 'Calistenia' || (['Pecho','Espalda','Piernas'].includes(e.m) && ['Peso corporal','Barra de dominadas'].includes(e.e));
       default: return false;
     }
@@ -2523,6 +2530,12 @@ function qrMake(e, focus) {
   const safe = qrSafe(), beginner = level === 'principiante';
   const rpe = safe || beginner ? 6 : 7;
   const base = { name:e.n, sets:1, reps:'10', kg:0, rest:60, rpe, notes:'', focus };
+  if (e.grp) {
+    const mins = focus === 'aire' ? (beginner || safe ? 20 : 30) : (beginner || safe ? 15 : 25);
+    if (e.lt === 'distance') return { ...base, type:'distance', reps:'', dist:0, distUnit:'km', time:mins*60, timeUnit:'min', rest:0, notes:'Registra el tiempo y, si puedes, la distancia. Ritmo cómodo y constante.' };
+    if (e.lt === 'rounds') return { ...base, type:'rounds', reps:'', time: safe ? 90 : 120, timeUnit:'s', rest:60, sets:3, notes:'Solo técnica y trabajo controlado, nunca sparring.' };
+    return { ...base, type:'time', reps:'', time:mins*60, timeUnit:'min', rest:0, notes:'Ritmo moderado: debes poder hablar. Registra el tiempo.' };
+  }
   if (focus === 'box') {
     const round = beginner ? (safe ? 60 : 90) : level === 'intermedio' ? 120 : 180;
     return { ...base, type:'rounds', reps:'', time: safe ? Math.min(round,120) : round, timeUnit:'s', rest:beginner || safe ? 60 : 45, notes:'Mantén la guardia, respira y prioriza la técnica.' };
@@ -2573,6 +2586,8 @@ function qrPick(focus, cfg, used) {
   if (!pool.length) return null;
   const level=S.profile.level||'principiante';
   const preferred = {
+    aire:['Caminar','Bicicleta de ruta','Senderismo / hiking','Trotar','Natación en alberca','Caminar en la playa'],
+    deportes:['Fútbol','Básquetbol','Yoga','Baile','Pádel','Voleibol'],
     box:['Sombra de boxeo','Costal por rounds','Footwork de boxeo','Jab-recto (1-2)','Esquivas y slips'],
     pecho:['Press de banca con mancuernas','Lagartijas (flexiones)','Press de banca con barra','Lagartijas inclinadas','Press de pecho en máquina'],
     espalda:['Remo con mancuerna a una mano','Jalón al pecho','Remo invertido','Superman','Dominadas'],
