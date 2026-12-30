@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.4.3';
+const APP_VERSION = '1.4.4';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -325,13 +325,14 @@ function profileBanner() {
 /* ===================== HOY ===================== */
 function summaryCard(d, compact) {
   const c = calc(), t = dayTotals(d), burned = dayBurned(d);
-  const left = c.target - t.kcal;
-  const pct = c.target ? t.kcal / c.target : 0;
+  const lim = typeof limValues === 'function' ? limValues() : { kcal: c.target, f: c.fat };
+  const left = lim.kcal - t.kcal;
+  const pct = lim.kcal ? t.kcal / lim.kcal : 0;
   return '<div class="card hero"><div class="rings"><div class="ring-wrap">' + ringSvg(pct, 150, 13, pct > 1.05 ? 'var(--orange)' : 'var(--acc)') +
     '<div class="ring-center"><b>' + r0(Math.abs(left)) + '</b><span>' + (left >= 0 ? 'kcal restantes' : 'kcal de más') + '</span></div></div>' +
-    '<div class="macros">' + macroBar('Proteína', t.p, c.prot, 'var(--pink)') + macroBar('Carbs', t.c, c.carbs, 'var(--blue)') + macroBar('Grasa', t.f, c.fat, 'var(--orange)') +
-    '<div class="small muted" style="margin-top:2px">' + r0(t.kcal) + ' consumidas · meta ' + c.target + (burned ? ' · 🔥 ' + r0(burned) + ' quemadas' : '') + '</div></div></div>' +
-    (compact ? '' : '<hr class="sep"><div class="grid3"><div class="stat"><b>' + r1(t.fi) + ' g</b><span>Fibra</span></div><div class="stat"><b>' + r1(t.az) + ' g</b><span>Azúcar</span></div><div class="stat"><b>' + r0(t.na) + ' mg</b><span>Sodio</span></div></div>') + '</div>';
+    '<div class="macros">' + macroBar('Proteína', t.p, c.prot, 'var(--pink)') + macroBar('Carbs', t.c, c.carbs, 'var(--blue)') + macroBar('Grasa', t.f, lim.f, 'var(--orange)') +
+    '<div class="small muted" style="margin-top:2px">' + r0(t.kcal) + ' consumidas · meta ' + lim.kcal + (burned ? ' · 🔥 ' + r0(burned) + ' quemadas' : '') + '</div></div></div>' +
+    (compact ? '' : '<hr class="sep"><div class="grid3"><div class="stat"><b>' + r1(t.fi) + ' g</b><span>Fibra</span></div><div class="stat"><b>' + r1(t.az) + ' g</b><span>Azúcar</span></div><div class="stat"><b>' + r0(t.na) + ' mg</b><span>Sodio</span></div></div>') + (typeof limSummaryHtml === 'function' ? limSummaryHtml(d) : '') + '</div>';
 }
 function waterCard(d) {
   const ml = S.water[d] || 0, goal = S.waterGoal || 2000, cups = Math.round(goal / 250), done = Math.floor(ml / 250);
@@ -385,6 +386,7 @@ function weeklySummaryCard() {
 let FOOD_TAB = 'todo';
 function viewComida() {
   const d = SEL_DATE;
+  const marks = limDayMarks(d);
   let h = '<h1>Comida</h1><p class="sub">Registra lo que comes con foto, código de barras, texto o búsqueda.</p>' + dateBar();
   h += summaryCard(d);
   h += '<div class="quick"><button data-act="food-photo"><span class="e">📸</span>Foto IA</button><button data-act="food-barcode"><span class="e">🏷️</span>Código</button><button data-act="food-text"><span class="e">✍️</span>Escribir</button><button data-act="food-search"><span class="e">🔎</span>Buscar</button></div>';
@@ -394,7 +396,7 @@ function viewComida() {
     const kc = items.reduce((a, x) => a + num(x.kcal), 0);
     h += '<div class="card"><div class="meal-head"><div class="t"><span>' + e + '</span>' + name + '</div><div class="row"><span class="small muted">' + r0(kc) + ' kcal</span><button class="icon-btn" style="width:32px;height:32px" data-act="food-add" data-meal="' + k + '">＋</button></div></div>';
     if (!items.length) h += '<div class="empty" style="padding:10px">Sin registros</div>';
-    else h += '<div class="list">' + items.map(x => '<div class="item" data-act="food-edit" data-id="' + x.id + '"><div class="grow"><b>' + esc(x.name) + '</b><span>' + esc(x.portion || (x.grams ? x.grams + ' g' : '')) + ' · P ' + r1(x.p) + ' · C ' + r1(x.c) + ' · G ' + r1(x.f) + '</span></div><div class="kcal">' + r0(x.kcal) + '<small>kcal</small></div></div>').join('') + '</div>';
+    else h += '<div class="list">' + items.map(x => '<div class="item" data-act="food-edit" data-id="' + x.id + '"><div class="grow"><b>' + esc(x.name) + '</b><span>' + esc(x.portion || (x.grams ? x.grams + ' g' : '')) + ' · P ' + r1(x.p) + ' · C ' + r1(x.c) + ' · G ' + r1(x.f) + '</span>' + limMarkHtml(marks, x) + '</div><div class="kcal">' + r0(x.kcal) + '<small>kcal</small></div></div>').join('') + '</div>';
     h += '</div>';
   });
   // history
@@ -449,13 +451,14 @@ function foodRow(f) {
 function toggleFav(n) { S.favorites = S.favorites.includes(n) ? S.favorites.filter(x => x !== n) : [n, ...S.favorites]; save(); }
 
 /* portion */
-function portionSheet(food, meal, editEntry) {
+function portionSheet(food, meal, editEntry, initial) {
   const units = food.chain && typeof chainServing === 'function'
     ? [['porcion', chainServing(food)]].concat(food.unknownWeight ? [] : [['g', food.liquid ? 'mililitros' : 'gramos']])
     : [['porcion', food.u + ' (' + food.g + ' g)'], ['g', 'gramos']];
   if (!food.chain && /taza/.test(food.u)) units.push(['taza', 'tazas (' + food.g / (food.u.startsWith('1/2') ? 0.5 : 1) + ' g)']);
   let qty = editEntry ? (editEntry.qty || 1) : 1, unit = editEntry ? (editEntry.unit || 'porcion') : 'porcion';
   if (editEntry && unit === 'g') qty = editEntry.grams;
+  if (initial) { qty = initial.qty; unit = initial.unit; }
   const gramsOf = () => unit === 'g' ? qty : unit === 'taza' ? qty * (food.g / (food.u.startsWith('1/2') ? 0.5 : 1)) : qty * food.g;
   const sh = openSheet(esc(food.n), '<div class="grid2"><div><label class="f">Cantidad</label><input class="inp" id="pq" type="number" inputmode="decimal" step="0.25" min="0" value="' + qty + '"></div><div><label class="f">Unidad</label><select class="inp" id="pu">' + units.map(u => '<option value="' + u[0] + '"' + (u[0] === unit ? ' selected' : '') + '>' + esc(u[1]) + '</option>').join('') + '</select></div></div>' +
     '<label class="f">Comida</label><div class="seg" id="pm">' + MEALS.map(m => '<button data-m="' + m[0] + '" class="' + (m[0] === (editEntry ? editEntry.meal : meal) ? 'on' : '') + '">' + m[1] + '</button>').join('') + '</div>' +
@@ -464,11 +467,14 @@ function portionSheet(food, meal, editEntry) {
       (['oxxo','seveneleven'].includes(food.chain.id) ? 'Valores de la etiqueta del producto, según Open Food Facts.' : 'Valores según la información publicada por ' + esc(food.chain.name) + ' (' + esc(food.chain.country) + ').') + ' Pueden variar por país y sucursal.'
     : 'Valores aproximados por cada 100 g: ' + food.k + ' kcal · P ' + food.p + ' · C ' + food.cb + ' · G ' + food.f) + '</div>',
     { footer: (editEntry ? '<button class="btn danger" id="pdel">Eliminar</button>' : '') + '<button class="btn primary block" id="padd">' + (editEntry ? 'Guardar cambios' : 'Agregar') + '</button>' });
-  let selMeal = editEntry ? editEntry.meal : meal;
+  let selMeal = initial && initial.meal ? initial.meal : editEntry ? editEntry.meal : meal;
+  $$('#pm button', sh.el).forEach(b => b.classList.toggle('on', b.dataset.m === selMeal));
+  let limCtl = null;
   const draw = () => {
     qty = num($('#pq', sh.el).value, 0); unit = $('#pu', sh.el).value;
     const g = gramsOf(), m = scaleFood(food, g);
     $('#pcalc', sh.el).innerHTML = '<div class="between"><b>' + (food.chain && food.unknownWeight ? r1(g / food.g) + (g / food.g === 1 ? ' porción' : ' porciones') : r0(g) + (food.chain && food.liquid ? ' ml' : ' g')) + '</b><b style="font-size:22px">' + r0(m.kcal) + ' kcal</b></div><div class="grid3" style="margin-top:10px"><div class="stat"><b>' + r1(m.p) + '</b><span>Proteína</span></div><div class="stat"><b>' + r1(m.c) + '</b><span>Carbs</span></div><div class="stat"><b>' + r1(m.f) + '</b><span>Grasa</span></div></div><div class="grid3" style="margin-top:8px"><div class="stat"><b>' + (food.chain && food.fi == null ? '—' : r1(m.fi)) + '</b><span>Fibra</span></div><div class="stat"><b>' + (food.chain && food.az == null ? '—' : r1(m.az)) + '</b><span>Azúcar</span></div><div class="stat"><b>' + (food.chain && food.na == null ? '—' : r0(m.na)) + '</b><span>Sodio mg</span></div></div>';
+    if (limCtl) limCtl.update();
   };
   $('#pq', sh.el).oninput = draw; $('#pu', sh.el).onchange = draw;
   $$('#pm button', sh.el).forEach(b => b.onclick = () => { selMeal = b.dataset.m; $$('#pm button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
@@ -479,6 +485,34 @@ function portionSheet(food, meal, editEntry) {
     else addFoodEntry(SEL_DATE, { ...entryFromFood(food, g, selMeal, label), qty, unit });
     save(); closeAllSheets(); render(); toast(editEntry ? 'Actualizado' : 'Agregado a ' + mealName(selMeal));
   };
+  limCtl = limAttach({
+    host: $('.body', sh.el), root: sh.el, after: $('#pcalc', sh.el), primary: $('#padd', sh.el), edit: editEntry,
+    food: () => food,
+    get: () => [entryFromFood(food, gramsOf(), selMeal, '')],
+    smaller: (ratio, ch, apply) => {
+      const unknown = food.chain && food.unknownWeight;
+      let amount = unknown ? Math.floor(qty * ratio * 1000) / 1000 : Math.floor(gramsOf() * ratio);
+      const toG = a => unknown ? a * food.g : a;
+      let tries = 0;
+      while (amount > 0 && tries++ < 100) {
+        const check = limCheck([entryFromFood(food, toG(amount), selMeal, '')], SEL_DATE, editEntry);
+        if (!check.over.length) break;
+        amount = unknown ? Math.round((amount - .001) * 1000) / 1000 : amount - 1;
+      }
+      if (amount <= 0) return null;
+      if (limCheck([entryFromFood(food, toG(amount), selMeal, '')], SEL_DATE, editEntry).over.length) return null;
+      if (apply) {
+        $('#pu', sh.el).value = unknown ? unit : 'g';
+        $('#pq', sh.el).value = amount;
+        draw();
+      }
+      return unknown ? amount + ' porción' : amount + (food.chain && food.liquid ? ' ml' : ' g');
+    },
+    swap: a => {
+      sh.close();
+      portionSheet(a.f, selMeal, editEntry, { qty: a.reduced ? a.grams : 1, unit: a.reduced ? 'g' : 'porcion', meal: selMeal });
+    }
+  });
   if (editEntry) $('#pdel', sh.el).onclick = () => { S.foods[SEL_DATE] = dayFoods(SEL_DATE).filter(x => x.id !== editEntry.id); save(); closeAllSheets(); render(); };
   draw();
 }
@@ -499,6 +533,34 @@ function manualSheet(meal, entry, prefill) {
     if (entry) Object.assign(entry, o); else { addFoodEntry(SEL_DATE, { ...o, src: 'manual' }); if ($('#msave', sh.el).checked) saveCustomFromEntry(o); }
     save(); closeAllSheets(); render(); toast('Guardado');
   };
+  const manualFields = { kcal: '#mk', p: '#mpr', c: '#mc', f: '#mf', fi: '#mfi', az: '#maz', na: '#mna' };
+  const readManual = () => {
+    const o = { name: $('#mn', sh.el).value.trim(), portion: $('#mp', sh.el).value.trim(), meal: $('#mm', sh.el).value };
+    Object.entries(manualFields).forEach(([k, id]) => { o[k] = num($(id, sh.el).value); });
+    if (!o.kcal && (o.p || o.c || o.f)) o.kcal = r0(o.p * 4 + o.c * 4 + o.f * 9);
+    return o;
+  };
+  let manualCtl = null;
+  const writeManual = o => {
+    Object.entries(manualFields).forEach(([k, id]) => { $(id, sh.el).value = num(o[k]); });
+    $('#mp', sh.el).value = o.portion || '';
+    if (manualCtl) manualCtl.update();
+  };
+  manualCtl = limAttach({
+    host: $('.body', sh.el), root: sh.el, primary: $('#mok', sh.el), edit: entry,
+    get: () => [readManual()],
+    smaller: (ratio, ch, apply) => {
+      const sc = limScaled(readManual(), ratio);
+      if (limCheck([sc], SEL_DATE, entry).over.length || NKEYS.every(k => !sc[k])) return null;
+      if (apply) writeManual(sc);
+      return Math.floor(ratio * 1000) / 10 + '% de la porción';
+    },
+    swap: a => {
+      const alt = limEntryFromAlt(a, $('#mm', sh.el).value);
+      $('#mn', sh.el).value = alt.name;
+      writeManual(alt);
+    }
+  });
   if (entry) $('#mdel', sh.el).onclick = () => { S.foods[SEL_DATE] = dayFoods(SEL_DATE).filter(x => x.id !== entry.id); save(); closeAllSheets(); render(); };
 }
 function saveCustomFromEntry(o) {
@@ -599,17 +661,47 @@ function reviewAIItems(data, meal, parentSheet) {
   let host;
   if (out) { out.innerHTML = html; host = out; }
   else { host = openSheet('Resultado', html).el; }
-  $('#aisave', host).onclick = () => {
-    const m = $('#aim', host).value; let n = 0;
-    $$('#aiitems .card', host).forEach(card => {
-      const get = (k) => $('[data-k=' + k + ']', card);
-      if (!get('on').checked) return;
-      const i = num(card.dataset.i); const it = items[i];
-      addFoodEntry(SEL_DATE, { name: get('nombre').value.trim() || it.nombre, portion: get('porcion').value.trim(), grams: it.gramos, meal: m, src: 'ia', kcal: r0(num(get('kcal').value)), p: num(get('p').value), c: num(get('c').value), f: num(get('f').value), fi: num(get('fi').value), az: num(get('az').value), na: num(get('na').value) });
-      n++;
-    });
-    closeAllSheets(); render(); toast(n + ' alimento(s) guardado(s)');
+  const aiRead = () => $$('#aiitems .card', host).filter(card => $('[data-k=on]', card).checked).map(card => {
+    const get = k => $('[data-k=' + k + ']', card);
+    const it = items[num(card.dataset.i)];
+    return { name: get('nombre').value.trim() || it.nombre, portion: get('porcion').value.trim(), grams: it.gramos, meal: $('#aim', host).value, src: 'ia', kcal: r0(num(get('kcal').value)), p: num(get('p').value), c: num(get('c').value), f: num(get('f').value), fi: num(get('fi').value), az: num(get('az').value), na: num(get('na').value), _card: card, _it: it, ...(it._alt ? { ref: it._alt } : {}) };
+  });
+  const aiWrite = (e, value) => {
+    const get = k => $('[data-k=' + k + ']', e._card);
+    get('nombre').value = value.name;
+    get('porcion').value = value.portion || '';
+    NKEYS.forEach(k => { get(k).value = num(value[k]); });
+    e._it.gramos = value.grams || 0;
+    if (value.ref) e._it._alt = value.ref;
   };
+  $('#aisave', host).onclick = () => {
+    const list = aiRead();
+    list.forEach(e => {
+      const clean = { ...e }; delete clean._card; delete clean._it;
+      addFoodEntry(SEL_DATE, clean);
+    });
+    closeAllSheets(); render(); toast(list.length + ' alimento(s) guardado(s)');
+  };
+  let aiCtl = null;
+  aiCtl = limAttach({
+    host: host.classList.contains('sheet') ? $('.body', host) : host,
+    root: host, before: $('#aisave', host), primary: $('#aisave', host),
+    get: aiRead, target: limMainTarget,
+    smaller: (ratio, ch, apply) => {
+      const list = aiRead(), scaled = list.map(e => limScaled(e, ratio));
+      const check = limCheck(scaled, SEL_DATE);
+      if (check.over.length || scaled.every(e => NKEYS.every(k => !e[k]))) return null;
+      if (apply) { list.forEach((e, i) => aiWrite(e, scaled[i])); aiCtl && aiCtl.update(); }
+      return Math.floor(ratio * 1000) / 10 + '% de ' + (list.length > 1 ? 'cada alimento seleccionado' : 'la porción');
+    },
+    swap: a => {
+      const list = aiRead();
+      const ti = limMainTarget({ entries: list, ch: limCheck(list, SEL_DATE) });
+      if (!ti) return;
+      aiWrite(ti.entry, limEntryFromAlt(a, $('#aim', host).value));
+      aiCtl.update();
+    }
+  });
 }
 
 /* ---------- código de barras ---------- */
@@ -1057,10 +1149,29 @@ function recipeSheet(done) {
 function copyMealSheet() {
   const prev = addDays(SEL_DATE, -1);
   const sh = openSheet('Copiar comida o día', '<label class="f">Copiar desde</label><input class="inp" type="date" id="cfrom" value="' + prev + '"><label class="f">Qué copiar</label><select class="inp" id="cwhat"><option value="all">Todo el día</option>' + MEALS.map(m => '<option value="' + m[0] + '">' + m[1] + '</option>').join('') + '</select><div id="cprev" class="list" style="margin-top:10px"></div>', { footer: '<button class="btn primary block" id="cok">Copiar a ' + fmtDate(SEL_DATE) + '</button>' });
-  const items = () => { const f = $('#cfrom', sh.el).value, w = $('#cwhat', sh.el).value; return dayFoods(f).filter(x => w === 'all' || x.meal === w); };
+  let adjusted = null, copyCtl = null;
+  const items = () => { if (adjusted) return adjusted; const f = $('#cfrom', sh.el).value, w = $('#cwhat', sh.el).value; return dayFoods(f).filter(x => w === 'all' || x.meal === w); };
   const draw = () => { const it = items(); $('#cprev', sh.el).innerHTML = it.length ? it.map(x => '<div class="item"><div class="grow"><b>' + esc(x.name) + '</b><span>' + mealName(x.meal) + '</span></div><div class="kcal">' + r0(x.kcal) + '<small>kcal</small></div></div>').join('') : '<div class="empty">Ese día no tiene registros</div>'; };
-  $('#cfrom', sh.el).onchange = draw; $('#cwhat', sh.el).onchange = draw;
+  const reset = () => { adjusted = null; draw(); if (copyCtl) copyCtl.update(); };
+  $('#cfrom', sh.el).onchange = reset; $('#cwhat', sh.el).onchange = reset;
   $('#cok', sh.el).onclick = () => { const it = items(); if (!it.length) { toast('Nada que copiar'); return; } it.forEach(x => addFoodEntry(SEL_DATE, { ...x, id: undefined })); closeAllSheets(); render(); toast('Copiado'); };
+  copyCtl = limAttach({
+    host: $('.body', sh.el), root: sh.el, after: $('#cprev', sh.el), primary: $('#cok', sh.el),
+    get: items, target: limMainTarget,
+    smaller: (ratio, ch, apply) => {
+      const scaled = items().map(e => limScaled(e, ratio));
+      if (limCheck(scaled, SEL_DATE).over.length || scaled.every(e => NKEYS.every(k => !e[k]))) return null;
+      if (apply) { adjusted = scaled; draw(); copyCtl.update(); }
+      return Math.floor(ratio * 1000) / 10 + '% de cada alimento';
+    },
+    swap: a => {
+      const list = items(), ch = limCheck(list, SEL_DATE);
+      const ti = limMainTarget({ entries: list, ch });
+      if (!ti) return;
+      adjusted = list.map((e, i) => i === ti.index ? limEntryFromAlt(a, e.meal) : { ...e });
+      draw(); copyCtl.update();
+    }
+  });
   draw();
 }
 
@@ -2553,6 +2664,7 @@ function openSettings() {
     '<div class="between" style="margin-top:12px"><b>🔊 Sonidos del timer</b><button class="switch ' + (st.sound ? 'on' : '') + '" id="swSound"></button></div>' +
     '<div class="between" style="margin-top:12px"><b>🗣️ Voz (combos y avisos)</b><button class="switch ' + (st.voice ? 'on' : '') + '" id="swVoice"></button></div>' +
     '<hr class="sep"><h3>👤 Perfil</h3><button class="btn block" data-act="open-profile" style="margin-top:8px">Editar perfil y objetivo</button>' +
+    limSettingsHtml() +
     '<hr class="sep"><h3>✨ Clave de OpenAI (IA)</h3><input class="inp" id="apikey" type="password" placeholder="sk-…" value="' + esc(getKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="keySave">Guardar clave</button><button class="btn" id="keyTest">Probar</button><button class="btn danger" id="keyDel">Quitar</button></div><p class="small muted">La clave se guarda solo en este dispositivo (localStorage) y se envía únicamente a OpenAI. No se comparte con nadie más. Sin clave, todo lo demás funciona igual.</p><div id="keyOut"></div>' +
     '<hr class="sep"><h3>🏷️ Clave de USDA FoodData Central (opcional)</h3><input class="inp" id="fdckey" type="password" placeholder="Clave gratuita de USDA" value="' + esc(getFdcKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="fdcSave">Guardar clave</button><button class="btn danger" id="fdcDel">Quitar</button></div><p class="small muted">Sin clave propia se usa la clave de demostración. Puedes pedir una gratis en <a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">USDA FoodData Central</a>. Se guarda solo en este dispositivo.</p>' +
     '<hr class="sep"><h3>🔔 Recordatorios</h3><div class="between" style="margin-top:8px"><span>Activar recordatorios</span><button class="switch ' + (rm.on ? 'on' : '') + '" id="swRem"></button></div>' +
@@ -2563,6 +2675,7 @@ function openSettings() {
     '<hr class="sep"><h3>📲 Instalar FitIA</h3><p class="small muted">iPhone: abre en Safari → Compartir → "Agregar a inicio". Android: Chrome → menú ⋮ → "Instalar app" o "Agregar a pantalla principal". Después funciona sin internet.</p>' +
     '<hr class="sep"><h3 style="margin-bottom:8px">💾 Datos y respaldos</h3>' + backupSettingsHtml() + '<button class="btn danger block" id="delAll">🗑️ Borrar datos</button>' +
     'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted">Base de alimentos: <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">USDA FoodData Central</a> (dominio público) y productos de <a href="https://mx.openfoodfacts.org/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Food Facts</a> y sus colaboradores, bajo la licencia <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Database License (ODbL 1.0)</a>. La base derivada de productos de Open Food Facts se comparte bajo la misma licencia. Las calorías de actividades se estiman con valores MET.</p><div id="restaurantCredits"></div>');
+  limBindSettings(sh);
   loadFoodDB().then(() => { const box = $('#restaurantCredits', sh.el); if (box) box.innerHTML = restaurantCredits(); });
   $('#remAgua', sh.el).value = String(rm.aguaCada || 2);
   $$('#themeSeg button', sh.el).forEach(b => b.onclick = () => { st.theme = b.dataset.v; save(); applyTheme(); $$('#themeSeg button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
