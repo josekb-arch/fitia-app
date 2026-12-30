@@ -1,4 +1,4 @@
-/* ===== Base ampliada de alimentos (~13,000) + búsqueda en línea (Open Food Facts) ===== */
+/* ===== Base ampliada de alimentos y productos del supermercado + búsqueda en línea (Open Food Facts) ===== */
 const FOODB = { state: 'idle', foods: [], cats: [], byName: new Map(), index: null, promise: null, vocab: null };
 
 function foodFromRow(r, cats, i) {
@@ -9,6 +9,8 @@ function foodFromRow(r, cats, i) {
     f.unknownWeight = !!(r[13] & 1);
     f.liquid = !!(r[13] & 2);
   }
+  const barcode = r.length > 14 ? r[14] : (r.length > 12 && typeof r[12] === 'string' ? r[12] : '');
+  if (barcode) { f.barcode = String(barcode).split(',')[0]; f.barcodes = String(barcode).split(','); }
   return f;
 }
 
@@ -60,6 +62,7 @@ function loadFoodDB() {
   FOODB.state = 'loading';
   FOODB.promise = fetch('foods/manifest.json').then(r => { if (!r.ok) throw new Error('manifest'); return r.json(); }).then(m => {
     FOODB.cats = m.cats || [];
+    FOODB.curatedBarcodes = m.curatedBarcodes || {};
     FOODB.chains = m.chains || [];
     FOODB.chainOrders = {};
     return Promise.all(m.shards.map(s => fetch('foods/' + s).then(r => { if (!r.ok) throw new Error('shard'); return r.json(); })));
@@ -68,6 +71,9 @@ function loadFoodDB() {
     parts.forEach(p => p.forEach(r => out.push(r)));
     FOODB.foods = out.map((r, i) => foodFromRow(r, FOODB.cats, i));
     FOODB.foods.forEach(f => { if (!FOODB.byName.has(f.n)) FOODB.byName.set(f.n, f); });
+    FOODB.barcodes = new Map();
+    FOODB.foods.forEach(f => (f.barcodes || []).forEach(c => FOODB.barcodes.set(c.replace(/^0+/, ''), f)));
+    Object.entries(FOODB.curatedBarcodes || {}).forEach(([c, n]) => { const food = FOODS.find(f => f.n === n); if (food && !FOODB.barcodes.has(c.replace(/^0+/, ''))) FOODB.barcodes.set(c.replace(/^0+/, ''), food); });
     buildFoodIndex();
     FOODB.state = 'ready';
     return FOODB.foods;
@@ -87,7 +93,7 @@ function buildFoodIndex() {
     docs.push({ f, tier, nn, words, alias, cat: norm(f.c) });
   };
   FOODS.forEach(f => add(f, 0));
-  FOODB.foods.forEach(f => add(f, f.src === 'off' || f.c === 'Productos de marca' ? 2 : 1));
+  FOODB.foods.forEach(f => add(f, f.src === 'off' || f.c === 'Productos de marca' || f.c === 'Supermercado México' ? 2 : 1));
   FOODB.index = docs;
   const vocab = new Map();
   docs.forEach((d, i) => {
@@ -95,6 +101,8 @@ function buildFoodIndex() {
   });
   FOODB.vocab = vocab;
   FOODB.vocabList = [...vocab.keys()];
+  FOODB.fuzzyCache = new Map();
+  FOODB.fuzzySets = new Map();
 }
 function editDist(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return max + 1;
@@ -111,6 +119,14 @@ function editDist(a, b, max) {
   return prev[b.length];
 }
 function fuzzyWords(t) {
+  if (!FOODB.fuzzyCache) FOODB.fuzzyCache = new Map();
+  if (FOODB.fuzzyCache.has(t)) return FOODB.fuzzyCache.get(t);
+  const result = fuzzyWordsUncached(t);
+  if (FOODB.fuzzyCache.size > 500) { FOODB.fuzzyCache.clear(); if (FOODB.fuzzySets) FOODB.fuzzySets.clear(); }
+  FOODB.fuzzyCache.set(t, result);
+  return result;
+}
+function fuzzyWordsUncached(t) {
   const max = t.length >= 7 ? 2 : t.length >= 4 ? 1 : 0;
   if (!max) return [];
   const out = [];
@@ -143,10 +159,11 @@ function tokenScore(d, t, fuzzy) {
   }
   if (!best && d.cat.includes(t) && t.length >= 4) best = 6;
   if (!best && fuzzy) {
-    for (const w of fuzzy) {
-      if (d.words.includes(w)) { best = 16; break; }
-      if (d.alias.includes(w)) { best = 12; break; }
-    }
+    if (!FOODB.fuzzySets) FOODB.fuzzySets = new Map();
+    if (!FOODB.fuzzySets.has(fuzzy)) FOODB.fuzzySets.set(fuzzy, new Set(fuzzy));
+    const fs = FOODB.fuzzySets.get(fuzzy);
+    if (d.words.some(w => fs.has(w))) best = 16;
+    else if (d.alias.some(w => fs.has(w))) best = 12;
   }
   return best;
 }
@@ -156,6 +173,7 @@ function searchFoods(query, opts = {}) {
   if (!q) return [];
   let toks = fTokens(q);
   if (!toks.length) return [];
+  if (/^\d{8,14}$/.test(q) && FOODB.barcodes && FOODB.barcodes.has(q.replace(/^0+/, ''))) return [FOODB.barcodes.get(q.replace(/^0+/, ''))];
   const limit = opts.limit || 60;
   const cm = chainMatch(query);
   if (cm) toks = [fTokens(q.replace(/['’]/g, '')).slice(0, cm.count).join(' ')].concat(fTokens(q.replace(/['’]/g, '')).slice(cm.count));
@@ -374,3 +392,10 @@ document.addEventListener('input', (e) => {
 
 /* precarga en segundo plano */
 window.addEventListener('load', () => { setTimeout(() => loadFoodDB().then(() => { if (S.favorites.concat(S.recents).some(n => FOODB.byName.has(n))) { /* refrescar si hace falta */ } }), 1200); });
+
+/* código de barras: primero la base disponible sin conexión */
+async function offlineBarcodeFood(code) {
+  await loadFoodDB();
+  const c = String(code || '').replace(/\D/g, '').replace(/^0+/, '');
+  return FOODB.barcodes ? FOODB.barcodes.get(c) || null : null;
+}

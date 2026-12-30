@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -619,12 +619,19 @@ function barcodeSheet(meal) {
   CUR_MEAL = meal || CUR_MEAL;
   const supported = 'BarcodeDetector' in window;
   const sh = openSheet('Código de barras', '<div id="scanbox">' + (supported ? '<video class="scan" id="scanvid" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn block" id="scanstart">📷 Escanear con la cámara</button></div>' : '<div class="note">Tu navegador no permite escanear con la cámara aquí. Escribe el número del código de barras.</div>') + '</div>' +
-    '<label class="f">O escribe el código</label><div class="row"><input class="inp" id="bcode" inputmode="numeric" placeholder="Ej. 7501055300075"><button class="btn primary" id="bgo">Buscar</button></div><p class="small muted">Datos de Open Food Facts (necesita internet). Si no hay conexión puedes usar la entrada manual.</p><div id="bres"></div>',
+    '<label class="f">O escribe el código</label><div class="row"><input class="inp" id="bcode" inputmode="numeric" placeholder="Ej. 7501055300075"><button class="btn primary" id="bgo">Buscar</button></div><p class="small muted">Primero buscamos entre los productos guardados en la app, incluso sin internet. Si no aparece, consultamos Open Food Facts.</p><div id="bres"></div>',
     { onClose: stopScan });
   const lookup = async (code) => {
     code = String(code).replace(/\D/g, ''); if (code.length < 6) { toast('Código no válido'); return; }
     stopScan();
-    if (!isOnline()) { $('#bres', sh.el).innerHTML = '<div class="note warn">Sin conexión: la búsqueda por código necesita internet. Usa la entrada manual.</div>'; return; }
+    const local = typeof offlineBarcodeFood === 'function' ? await offlineBarcodeFood(code) : null;
+    if (local) {
+      const res = $('#bres', sh.el); if (!res) return;
+      res.innerHTML = '<div class="card tight"><div class="row"><div class="grow"><b>' + esc(local.n) + '</b><div class="small muted">Guardado en la app · Por 100 ' + (/ml/.test(local.u) ? 'ml' : 'g') + ': ' + r0(local.k) + ' kcal · P ' + r1(local.p) + ' · C ' + r1(local.cb) + ' · G ' + r1(local.f) + '</div></div></div><div class="row" style="margin-top:10px"><button class="btn primary block" id="badd">Elegir porción</button></div></div>';
+      $('#badd', sh.el).onclick = () => portionSheet(local, CUR_MEAL);
+      return;
+    }
+    if (!isOnline()) { $('#bres', sh.el).innerHTML = '<div class="note warn">Sin conexión: ese código no está guardado en la app. Usa la entrada manual o conéctate a internet.</div>'; return; }
     $('#bres', sh.el).innerHTML = '<div class="empty"><span class="spinner" style="border-top-color:var(--acc)"></span> Buscando…</div>';
     try {
       const r = await fetch('https://world.openfoodfacts.org/api/v2/product/' + code + '.json?fields=product_name,product_name_es,brands,serving_size,serving_quantity,nutriments,image_front_small_url');
@@ -2229,7 +2236,7 @@ function openSettings() {
     '<p class="small muted">Los recordatorios se muestran mientras FitIA está abierta (o instalada y en segundo plano, según el teléfono). En iPhone requieren instalar la app en la pantalla de inicio y iOS 16.4 o superior.</p>' +
     '<hr class="sep"><h3>📲 Instalar FitIA</h3><p class="small muted">iPhone: abre en Safari → Compartir → "Agregar a inicio". Android: Chrome → menú ⋮ → "Instalar app" o "Agregar a pantalla principal". Después funciona sin internet.</p>' +
     '<hr class="sep"><h3 style="margin-bottom:8px">💾 Datos y respaldos</h3>' + backupSettingsHtml() + '<button class="btn danger block" id="delAll">🗑️ Borrar datos</button>' +
-    'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted">Base de alimentos: USDA FoodData Central (dominio público) y productos de Open Food Facts (datos abiertos bajo licencia ODbL). Las calorías de actividades se estiman con valores MET.</p><div id="restaurantCredits"></div>');
+    'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted">Base de alimentos: <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">USDA FoodData Central</a> (dominio público) y productos de <a href="https://mx.openfoodfacts.org/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Food Facts</a> y sus colaboradores, bajo la licencia <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Database License (ODbL 1.0)</a>. La base derivada de productos de Open Food Facts se comparte bajo la misma licencia. Las calorías de actividades se estiman con valores MET.</p><div id="restaurantCredits"></div>');
   loadFoodDB().then(() => { const box = $('#restaurantCredits', sh.el); if (box) box.innerHTML = restaurantCredits(); });
   $('#remAgua', sh.el).value = String(rm.aguaCada || 2);
   $$('#themeSeg button', sh.el).forEach(b => b.onclick = () => { st.theme = b.dataset.v; save(); applyTheme(); $$('#themeSeg button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
