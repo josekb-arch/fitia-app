@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -613,60 +613,327 @@ function reviewAIItems(data, meal, parentSheet) {
 }
 
 /* ---------- código de barras ---------- */
-let scanStream = null;
-function stopScan() { if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } }
+let scanStream = null, scanSession = 0, scanOwner = null, zxingPromise = null, nativeBCPromise = null;
+const BC_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
+function stopScan(owner) {
+  if (owner && scanOwner && scanOwner !== owner) return;
+  scanSession++;
+  if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
+  const prev = scanOwner; scanOwner = null;
+  if (prev) prev();
+}
+function loadZXing() {
+  if (window.ZXing) return Promise.resolve(window.ZXing);
+  if (!zxingPromise) {
+    zxingPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      const fail = () => { s.remove(); zxingPromise = null; reject(new Error('No se pudo cargar el lector de códigos')); };
+      s.src = 'vendor/zxing-0.21.3.min.js';
+      s.onload = () => window.ZXing ? resolve(window.ZXing) : fail();
+      s.onerror = fail;
+      document.head.appendChild(s);
+    });
+  }
+  return zxingPromise;
+}
+function nativeBarcodeDetector() {
+  if (!nativeBCPromise) nativeBCPromise = (async () => {
+    try {
+      if (!('BarcodeDetector' in window) || !window.BarcodeDetector) return null;
+      let formats = BC_FORMATS;
+      if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+        const supported = await window.BarcodeDetector.getSupportedFormats();
+        formats = BC_FORMATS.filter(f => supported.includes(f));
+      }
+      // Si faltan formatos, el lector incluido puede leer todos.
+      if (formats.length < BC_FORMATS.length) return null;
+      return new window.BarcodeDetector({ formats });
+    } catch (e) { return null; }
+  })();
+  return nativeBCPromise;
+}
+function expandUPCE(code) {
+  if (!/^[01]\d{7}$/.test(code)) return null;
+  const n = code[0], d = code.slice(1, 7), last = d[5], c = code[7];
+  if (last <= '2') return n + d.slice(0, 2) + last + '0000' + d.slice(2, 5) + c;
+  if (last === '3') return n + d.slice(0, 3) + '00000' + d.slice(3, 5) + c;
+  if (last === '4') return n + d.slice(0, 4) + '00000' + d[4] + c;
+  return n + d.slice(0, 5) + '0000' + last + c;
+}
+function drawBarcodeCanvas(source, sw, sh, max, canvas = document.createElement('canvas'), crop = false) {
+  let x = 0, y = 0, w = sw, h = sh;
+  if (crop) { w = sw * .7; h = sh * .7; x = (sw - w) / 2; y = (sh - h) / 2; }
+  const scale = crop ? Math.min(2, max / Math.max(w, h)) : Math.min(1, max / Math.max(w, h));
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, x, y, w, h, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+async function decodeBarcodeCanvas(canvas, opts = {}) {
+  const native = await nativeBarcodeDetector();
+  if (native) {
+    try {
+      const codes = await native.detect(canvas);
+      const found = codes && codes.find(c => c.rawValue);
+      if (found) return { code: String(found.rawValue), format: found.format };
+    } catch (e) { nativeBCPromise = Promise.resolve(null); }
+    // Si el lector nativo falla en la cámara, intenta con el incluido de vez en cuando.
+    if (!opts.photo && opts.frame % 4 !== 0) return null;
+  }
+  const Z = await loadZXing();
+  const reader = new Z.MultiFormatReader();
+  const F = Z.BarcodeFormat, H = Z.DecodeHintType;
+  const hints = new Map();
+  hints.set(H.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128]);
+  if (opts.photo || opts.frame % 3 === 0) hints.set(H.TRY_HARDER, true);
+  const w = canvas.width, h = canvas.height;
+  const pixels = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+  const gray = new Uint8ClampedArray(w * h);
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (pixels[j] * 77 + pixels[j + 1] * 150 + pixels[j + 2] * 29) >> 8;
+  const sources = [new Z.RGBLuminanceSource(gray, w, h)];
+  if (opts.photo || opts.frame % 3 === 1) {
+    const rotated = new Uint8ClampedArray(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rotated[(w - 1 - x) * h + y] = gray[y * w + x];
+    sources.push(new Z.RGBLuminanceSource(rotated, h, w));
+  }
+  const binarizers = opts.photo ? [Z.HybridBinarizer, Z.GlobalHistogramBinarizer] : [Z.HybridBinarizer];
+  for (const B of binarizers) {
+    for (const source of sources) {
+      try {
+        const r = reader.decode(new Z.BinaryBitmap(new B(source)), hints);
+        if (r && r.getText()) {
+          const fmt = r.getBarcodeFormat();
+          return { code: String(r.getText()), format: fmt === F.UPC_E ? 'upc_e' : fmt === F.UPC_A ? 'upc_a' : fmt === F.EAN_8 ? 'ean_8' : fmt === F.EAN_13 ? 'ean_13' : 'code_128' };
+        }
+      } catch (e) { /* No hay código en este intento. */ }
+    }
+  }
+  return null;
+}
+function loadBarcodeImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('imagen')); };
+    img.src = url;
+  });
+}
+function cameraErrorMsg(e) {
+  const n = e && e.name;
+  if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError') return 'No tenemos permiso para usar la cámara. Permite el acceso a la cámara en la configuración de tu navegador y vuelve a intentarlo, o usa una foto o escribe el número.';
+  if (n === 'NotFoundError' || n === 'DevicesNotFoundError') return 'No encontramos ninguna cámara en este dispositivo. Puedes escanear desde una foto o escribir el número.';
+  if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError') return 'No se pudo iniciar la cámara. Puede que otra aplicación la esté usando. Ciérrala e intenta de nuevo, o usa una foto.';
+  if (n === 'OverconstrainedError') return 'La cámara no admite la configuración solicitada. Usa una foto o escribe el número.';
+  return 'No se pudo abrir la cámara. Intenta de nuevo, escanea desde una foto o escribe el número.';
+}
 function barcodeSheet(meal) {
   CUR_MEAL = meal || CUR_MEAL;
-  const supported = 'BarcodeDetector' in window;
-  const sh = openSheet('Código de barras', '<div id="scanbox">' + (supported ? '<video class="scan" id="scanvid" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn block" id="scanstart">📷 Escanear con la cámara</button></div>' : '<div class="note">Tu navegador no permite escanear con la cámara aquí. Escribe el número del código de barras.</div>') + '</div>' +
-    '<label class="f">O escribe el código</label><div class="row"><input class="inp" id="bcode" inputmode="numeric" placeholder="Ej. 7501055300075"><button class="btn primary" id="bgo">Buscar</button></div><p class="small muted">Primero buscamos entre los productos guardados en la app, incluso sin internet. Si no aparece, consultamos Open Food Facts.</p><div id="bres"></div>',
-    { onClose: stopScan });
-  const lookup = async (code) => {
-    code = String(code).replace(/\D/g, ''); if (code.length < 6) { toast('Código no válido'); return; }
+  let closed = false, seq = 0, photoSeq = 0;
+  const owner = () => {
+    const view = $('#scanview', sh.el);
+    if (view) view.hidden = true;
+    const v = $('#scanvid', sh.el); if (v) v.srcObject = null;
+    const t = $('#scantorch', sh.el); if (t) { t.hidden = true; t.onclick = null; }
+    const start = $('#scanstart', sh.el); if (start) { start.hidden = false; start.disabled = false; start.textContent = '📷 Escanear con la cámara'; }
+    const stop = $('#scanstop', sh.el); if (stop) stop.hidden = true;
+  };
+  const sh = openSheet('Código de barras', '<div id="scanbox"><div class="scan-view" id="scanview" hidden><video class="scan" id="scanvid" playsinline webkit-playsinline autoplay muted></video><div class="scan-frame" aria-hidden="true"></div><span class="scan-hint">Coloca el código de barras dentro del marco</span><button class="btn scan-torch" id="scantorch" aria-pressed="false" hidden>🔦 Linterna</button></div><div class="row scan-actions"><button class="btn primary block" id="scanstart">📷 Escanear con la cámara</button><button class="btn block" id="scanstop" hidden>Detener cámara</button></div></div>' +
+    '<div id="scanmsg" role="status" aria-live="polite"></div>' +
+    '<div class="grid2" style="margin-top:10px"><label class="btn scan-file">📷 Escanear desde foto<input type="file" accept="image/*" capture="environment" id="bphoto" hidden></label><button class="btn scan-file" id="bmanual">⌨️ Escribir número</button></div>' +
+    '<label class="btn block scan-file" style="margin-top:8px">🖼️ Elegir imagen de la galería<input type="file" accept="image/*" id="bgallery" hidden></label>' +
+    '<div id="bmanualbox"><label class="f">Escribir número</label><div class="row"><input class="inp" id="bcode" inputmode="numeric" autocomplete="off" aria-label="Escribir número del código de barras" placeholder="Ej. 7501055300075"><button class="btn primary" id="bgo">Buscar</button></div></div>' +
+    '<p class="small muted">Primero buscamos entre los productos guardados en la app, incluso sin internet. Si no aparece, consultamos Open Food Facts.</p><div id="bres"></div>',
+    { onClose: () => { closed = true; seq++; photoSeq++; stopScan(owner); } });
+
+  const resEl = $('#bres', sh.el), msg = $('#scanmsg', sh.el);
+  const status = (text, warn) => {
+    if (closed) return;
+    msg.innerHTML = text ? '<div class="' + (warn ? 'note warn' : 'small muted') + '" style="margin-top:8px">' + esc(text) + '</div>' : '';
+  };
+  const missing = (code, text) => {
+    resEl.innerHTML = '<div class="note warn">' + esc(text) + '<div class="small" style="margin-top:4px">Código: ' + esc(code) + '</div></div><button class="btn primary block" id="bcreate" style="margin-top:8px">＋ Crear alimento con este código</button>';
+    $('#bcreate', sh.el).onclick = () => {
+      customFoodSheet(food => { sh.close(); portionSheet(food, CUR_MEAL); }, code);
+    };
+  };
+  const lookup = async (input, format) => {
+    if (closed) return;
+    const raw = String(input ?? '').trim();
+    let code = /^[\d\s-]+$/.test(raw) ? raw.replace(/\D/g, '') : raw;
+    if (!code || (format !== 'code_128' && code.length < 6) || code.length > 100) { toast('Código no válido'); return; }
+    stopScan(owner);
+    const my = ++seq;
+    photoSeq++;
+    status('');
+    const current = () => !closed && my === seq;
+    $('#bcode', sh.el).value = code;
+    resEl.innerHTML = '<div class="empty"><span class="spinner" style="border-top-color:var(--acc)"></span> Buscando…</div>';
+    const upcExpanded = format === 'upc_e' ? expandUPCE(code) : null;
+    try {
+      let local = await offlineBarcodeFood(code);
+      if (!current()) return;
+      if (!local && upcExpanded) {
+        local = await offlineBarcodeFood(upcExpanded);
+        if (!current()) return;
+        if (local) code = upcExpanded;
+      }
+      if (!local && !format) {
+        const manualExpanded = expandUPCE(code);
+        if (manualExpanded) {
+          local = await offlineBarcodeFood(manualExpanded);
+          if (!current()) return;
+          if (local) code = manualExpanded;
+        }
+      }
+      if (local) {
+        resEl.innerHTML = '<div class="card tight"><div class="row"><div class="grow"><b>' + esc(local.n) + '</b><div class="small muted">Guardado en la app · Por 100 ' + (/ml/.test(local.u || '') ? 'ml' : 'g') + ': ' + r0(local.k) + ' kcal · P ' + r1(local.p) + ' · C ' + r1(local.cb) + ' · G ' + r1(local.f) + '</div></div></div><div class="row" style="margin-top:10px"><button class="btn primary block" id="badd">Elegir porción</button></div></div>';
+        $('#badd', sh.el).onclick = () => portionSheet(local, CUR_MEAL);
+        return;
+      }
+      if (!isOnline()) { missing(code, 'Sin conexión: ese código no está guardado en la app. Puedes crear el alimento o volver a buscarlo cuando tengas internet.'); return; }
+      let onlineCode = upcExpanded || code;
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+      let j;
+      try {
+        const r = await fetch('https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(onlineCode) + '.json?fields=product_name,product_name_es,brands,serving_size,serving_quantity,nutriments,image_front_small_url', controller ? { signal: controller.signal } : {});
+        if (r.status === 404) j = { status: 0 };
+        else { if (!r.ok) throw new Error('Open Food Facts ' + r.status); j = await r.json(); }
+      } finally { if (timer) clearTimeout(timer); }
+      if (!current()) return;
+      if (!j.product || j.status === 0) { missing(code, 'No encontramos ese producto en Open Food Facts. Puedes crear el alimento con los datos de su etiqueta.'); return; }
+      const nu = j.product.nutriments || {};
+      if (nu['energy-kcal_100g'] == null && nu['energy_100g'] == null) { missing(onlineCode, 'Encontramos el producto, pero Open Food Facts no tiene sus calorías. Puedes crearlo con los datos de su etiqueta.'); return; }
+      showBarcodeProduct(j.product, onlineCode, sh);
+    } catch (e) {
+      if (current()) missing(code, 'No se pudo consultar Open Food Facts. Intenta de nuevo o crea el alimento manualmente.');
+    }
+  };
+  const detected = (d) => {
+    if (!d || closed) return;
+    try { beep(1200, 100); } catch (e) { }
+    vibrate(80);
+    lookup(d.code, d.format);
+  };
+  $('#bgo', sh.el).onclick = () => { seq++; lookup($('#bcode', sh.el).value); };
+  $('#bcode', sh.el).onkeydown = (e) => { if (e.key === 'Enter') lookup(e.target.value); };
+  $('#bmanual', sh.el).onclick = () => {
+    stopScan(owner); photoSeq++; status('');
+    const input = $('#bcode', sh.el); input.focus(); input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+  const onPhoto = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    e.target.value = '';
+    stopScan(owner);
+    const my = ++photoSeq;
+    seq++;
+    resEl.innerHTML = '';
+    status('Leyendo el código de la foto…');
+    let img;
+    try { img = await loadBarcodeImage(file); }
+    catch (err) { if (!closed && my === photoSeq) status('No se pudo abrir esa imagen. Prueba con otra foto o escribe el número.', true); return; }
+    try {
+      const w = img.naturalWidth, h = img.naturalHeight;
+      let d = await decodeBarcodeCanvas(drawBarcodeCanvas(img, w, h, 1600), { photo: true });
+      if (closed || my !== photoSeq) return;
+      if (!d && Math.max(w, h) > 1600) d = await decodeBarcodeCanvas(drawBarcodeCanvas(img, w, h, 3200), { photo: true });
+      if (closed || my !== photoSeq) return;
+      if (!d && Math.max(w, h) > 900) d = await decodeBarcodeCanvas(drawBarcodeCanvas(img, w, h, 900), { photo: true });
+      if (closed || my !== photoSeq) return;
+      if (!d) d = await decodeBarcodeCanvas(drawBarcodeCanvas(img, w, h, 1600, undefined, true), { photo: true });
+      if (closed || my !== photoSeq) return;
+      if (d) { status(''); detected(d); }
+      else status('No encontramos un código de barras en la foto. Acércate, busca buena luz y evita reflejos, o escribe el número.', true);
+    } catch (err) {
+      if (!closed && my === photoSeq) status('No se pudo cargar el lector de códigos. Conéctate a internet una vez para descargarlo, o escribe el número.', true);
+    }
+  };
+  $('#bphoto', sh.el).onchange = onPhoto;
+  $('#bgallery', sh.el).onchange = onPhoto;
+
+  $('#scanstop', sh.el).onclick = () => { stopScan(owner); status(''); };
+  $('#scanstart', sh.el).onclick = async () => {
     stopScan();
-    const local = typeof offlineBarcodeFood === 'function' ? await offlineBarcodeFood(code) : null;
-    if (local) {
-      const res = $('#bres', sh.el); if (!res) return;
-      res.innerHTML = '<div class="card tight"><div class="row"><div class="grow"><b>' + esc(local.n) + '</b><div class="small muted">Guardado en la app · Por 100 ' + (/ml/.test(local.u) ? 'ml' : 'g') + ': ' + r0(local.k) + ' kcal · P ' + r1(local.p) + ' · C ' + r1(local.cb) + ' · G ' + r1(local.f) + '</div></div></div><div class="row" style="margin-top:10px"><button class="btn primary block" id="badd">Elegir porción</button></div></div>';
-      $('#badd', sh.el).onclick = () => portionSheet(local, CUR_MEAL);
+    photoSeq++;
+    status('');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      status(window.isSecureContext === false ? 'La cámara necesita una conexión segura (HTTPS). Puedes usar una foto o escribir el número.' : 'Este navegador o dispositivo no permite usar la cámara aquí. Puedes escanear desde una foto o escribir el número.', true);
       return;
     }
-    if (!isOnline()) { $('#bres', sh.el).innerHTML = '<div class="note warn">Sin conexión: ese código no está guardado en la app. Usa la entrada manual o conéctate a internet.</div>'; return; }
-    $('#bres', sh.el).innerHTML = '<div class="empty"><span class="spinner" style="border-top-color:var(--acc)"></span> Buscando…</div>';
+    const session = ++scanSession;
+    scanOwner = owner;
+    const active = () => !closed && session === scanSession;
+    const start = $('#scanstart', sh.el);
+    start.disabled = true; start.textContent = 'Abriendo cámara…';
     try {
-      const r = await fetch('https://world.openfoodfacts.org/api/v2/product/' + code + '.json?fields=product_name,product_name_es,brands,serving_size,serving_quantity,nutriments,image_front_small_url');
-      const j = await r.json();
-      if (!j.product || j.status === 0) { $('#bres', sh.el).innerHTML = '<div class="note warn">No encontramos ese producto en Open Food Facts. Puedes agregarlo manualmente.</div><button class="btn block" data-act="food-manual" style="margin-top:8px">Entrada manual</button>'; return; }
-      showBarcodeProduct(j.product, code, sh);
-    } catch (e) { $('#bres', sh.el).innerHTML = '<div class="note warn">No se pudo consultar Open Food Facts. Intenta de nuevo.</div>'; }
-  };
-  $('#bgo', sh.el).onclick = () => lookup($('#bcode', sh.el).value);
-  $('#bcode', sh.el).onkeydown = (e) => { if (e.key === 'Enter') lookup(e.target.value); };
-  if (supported) $('#scanstart', sh.el).onclick = async () => {
-    try {
-      scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      const v = $('#scanvid', sh.el); v.srcObject = scanStream; await v.play();
-      const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+      if (!active()) { stream.getTracks().forEach(t => t.stop()); return; }
+      scanStream = stream;
+      const v = $('#scanvid', sh.el);
+      v.muted = true; v.playsInline = true;
+      v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', ''); v.setAttribute('muted', '');
+      $('#scanview', sh.el).hidden = false;
+      v.srcObject = stream;
+      await v.play();
+      if (!active()) return;
+      const native = await nativeBarcodeDetector();
+      if (!native) await loadZXing();
+      if (!active()) return;
+      start.hidden = true; $('#scanstop', sh.el).hidden = false;
+      const track = stream.getVideoTracks()[0], torch = $('#scantorch', sh.el);
+      let caps = {};
+      try { caps = track && typeof track.getCapabilities === 'function' ? track.getCapabilities() || {} : {}; } catch (e) { }
+      if (caps.torch && typeof track.applyConstraints === 'function') {
+        let on = false;
+        torch.hidden = false; torch.textContent = '🔦 Encender linterna'; torch.setAttribute('aria-pressed', 'false');
+        torch.onclick = async () => {
+          torch.disabled = true;
+          try {
+            await track.applyConstraints({ advanced: [{ torch: !on }] });
+            if (active()) { on = !on; torch.textContent = on ? '🔦 Apagar linterna' : '🔦 Encender linterna'; torch.setAttribute('aria-pressed', String(on)); status(''); }
+          } catch (e) { if (active()) status('No se pudo cambiar la linterna.', true); }
+          finally { torch.disabled = false; }
+        };
+      }
+      if (track) track.addEventListener('ended', () => { if (active()) { stopScan(owner); status('La cámara se desconectó. Vuelve a abrirla o usa una foto.', true); } });
+      const canvas = document.createElement('canvas');
+      let frame = 0;
       const tick = async () => {
-        if (!scanStream) return;
-        try { const codes = await det.detect(v); if (codes.length) { beep(1200, 100); vibrate(80); lookup(codes[0].rawValue); return; } } catch (e) { }
-        setTimeout(tick, 300);
+        if (!active()) return;
+        try {
+          if (v.readyState >= 2 && v.videoWidth && v.videoHeight) {
+            drawBarcodeCanvas(v, v.videoWidth, v.videoHeight, 1280, canvas);
+            const d = await decodeBarcodeCanvas(canvas, { frame: frame++ });
+            if (!active()) return;
+            if (d) { stopScan(owner); detected(d); return; }
+          }
+        } catch (e) {
+          if (active() && !window.ZXing) { stopScan(owner); status('No se pudo cargar el lector de códigos. Conéctate a internet una vez o escribe el número.', true); return; }
+        }
+        if (active()) setTimeout(tick, 200);
       };
       tick();
-    } catch (e) { toast('No se pudo abrir la cámara. Escribe el código.'); }
+    } catch (e) {
+      if (!active()) return;
+      stopScan(owner);
+      status(cameraErrorMsg(e), true);
+    }
   };
+  nativeBarcodeDetector().then(native => { if (!native && !closed) loadZXing().catch(() => {}); });
 }
 function showBarcodeProduct(p, code, sh) {
   const n = p.nutriments || {};
   const name = (p.product_name_es || p.product_name || 'Producto ' + code) + (p.brands ? ' · ' + p.brands.split(',')[0] : '');
   const per = { k: num(n['energy-kcal_100g'], num(n['energy_100g']) / 4.184), p: num(n.proteins_100g), cb: num(n.carbohydrates_100g), f: num(n.fat_100g), fi: num(n.fiber_100g), az: num(n.sugars_100g), na: n.sodium_100g != null ? num(n.sodium_100g) * 1000 : num(n.salt_100g) * 400 };
   const servG = num(p.serving_quantity) || 100;
-  const food = { n: name, c: 'Código', u: p.serving_size ? '1 porción (' + p.serving_size + ')' : '100 g', g: servG, ...per, custom: true };
+  const food = { n: name, c: 'Código', u: p.serving_size ? '1 porción (' + p.serving_size + ')' : '100 g', g: servG, ...per, custom: true, barcode: code };
   $('#bres', sh.el).innerHTML = '<div class="card tight"><div class="row">' + (p.image_front_small_url ? '<img class="thumb" src="' + esc(p.image_front_small_url) + '" alt="">' : '') + '<div class="grow"><b>' + esc(name) + '</b><div class="small muted">Por 100 g: ' + r0(per.k) + ' kcal · P ' + r1(per.p) + ' · C ' + r1(per.cb) + ' · G ' + r1(per.f) + '</div></div></div><div class="row" style="margin-top:10px"><button class="btn primary block" id="badd">Elegir porción</button><button class="btn" id="bsave">Guardar en Míos</button></div></div>';
   $('#badd', sh.el).onclick = () => portionSheet(food, CUR_MEAL);
   $('#bsave', sh.el).onclick = () => { if (!S.customFoods.some(f => f.n === food.n)) S.customFoods.push(food); save(); toast('Guardado en Mis alimentos'); };
 }
-
 /* ---------- mis alimentos / recetas ---------- */
 function myFoodsSheet() {
   const sh = openSheet('Mis alimentos y recetas', '<div class="row"><button class="btn primary block" id="newfood">＋ Alimento propio</button><button class="btn block" id="newrecipe">＋ Receta</button></div><div class="section-title"><h2>⭐ Favoritos</h2></div><div class="list" id="favs"></div><div class="section-title"><h2>Propios y recetas</h2></div><div class="list" id="mine"></div>');
@@ -688,15 +955,17 @@ function myFoodsSheet() {
   $('#newrecipe', sh.el).onclick = () => recipeSheet(draw);
   draw();
 }
-function customFoodSheet(done) {
-  const sh = openSheet('Alimento propio', '<label class="f">Nombre</label><input class="inp" id="cn"><div class="grid2"><div><label class="f">Porción</label><input class="inp" id="cu" value="1 porción"></div><div><label class="f">Gramos de la porción</label><input class="inp" id="cg" type="number" value="100"></div></div><div class="grid2"><div><label class="f">Calorías</label><input class="inp" id="ck" type="number"></div><div><label class="f">Proteína (g)</label><input class="inp" id="cp" type="number"></div><div><label class="f">Carbs (g)</label><input class="inp" id="cc" type="number"></div><div><label class="f">Grasa (g)</label><input class="inp" id="cf" type="number"></div><div><label class="f">Fibra (g)</label><input class="inp" id="cfi" type="number"></div><div><label class="f">Azúcar (g)</label><input class="inp" id="caz" type="number"></div><div><label class="f">Sodio (mg)</label><input class="inp" id="cna" type="number"></div></div><p class="small muted">Escribe los valores de UNA porción.</p>', { footer: '<button class="btn primary block" id="cok">Guardar</button>' });
+function customFoodSheet(done, barcode) {
+  const sh = openSheet('Alimento propio', '' + (barcode ? '<div class="note">Código de barras: <b>' + esc(barcode) + '</b>. La próxima vez que lo escanees, lo encontrarás aquí.</div>' : '') + '<label class="f">Nombre</label><input class="inp" id="cn"><div class="grid2"><div><label class="f">Porción</label><input class="inp" id="cu" value="1 porción"></div><div><label class="f">Gramos de la porción</label><input class="inp" id="cg" type="number" value="100"></div></div><div class="grid2"><div><label class="f">Calorías</label><input class="inp" id="ck" type="number"></div><div><label class="f">Proteína (g)</label><input class="inp" id="cp" type="number"></div><div><label class="f">Carbs (g)</label><input class="inp" id="cc" type="number"></div><div><label class="f">Grasa (g)</label><input class="inp" id="cf" type="number"></div><div><label class="f">Fibra (g)</label><input class="inp" id="cfi" type="number"></div><div><label class="f">Azúcar (g)</label><input class="inp" id="caz" type="number"></div><div><label class="f">Sodio (mg)</label><input class="inp" id="cna" type="number"></div></div><p class="small muted">Escribe los valores de UNA porción.</p>', { footer: '<button class="btn primary block" id="cok">Guardar</button>' });
   $('#cok', sh.el).onclick = () => {
     const n = $('#cn', sh.el).value.trim(); if (!n) { toast('Escribe un nombre'); return; }
     const g = num($('#cg', sh.el).value, 100) || 100; const k = 100 / g;
     let kcal = num($('#ck', sh.el).value); const p = num($('#cp', sh.el).value), c = num($('#cc', sh.el).value), f = num($('#cf', sh.el).value);
     if (!kcal) kcal = p * 4 + c * 4 + f * 9;
-    S.customFoods.push({ n, c: 'Míos', u: $('#cu', sh.el).value.trim() || '1 porción', g, k: kcal * k, p: p * k, cb: c * k, f: f * k, fi: num($('#cfi', sh.el).value) * k, az: num($('#caz', sh.el).value) * k, na: num($('#cna', sh.el).value) * k, custom: true });
-    save(); sh.close(); done && done(); toast('Alimento guardado');
+    const food = { n, c: 'Míos', u: $('#cu', sh.el).value.trim() || '1 porción', g, k: kcal * k, p: p * k, cb: c * k, f: f * k, fi: num($('#cfi', sh.el).value) * k, az: num($('#caz', sh.el).value) * k, na: num($('#cna', sh.el).value) * k, custom: true };
+    if (barcode) food.barcode = String(barcode);
+    S.customFoods.push(food);
+    save(); sh.close(); done && done(food); toast('Alimento guardado');
   };
 }
 function recipeSheet(done) {

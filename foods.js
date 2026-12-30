@@ -395,7 +395,16 @@ window.addEventListener('load', () => { setTimeout(() => loadFoodDB().then(() =>
 
 /* código de barras: primero la base disponible sin conexión */
 async function offlineBarcodeFood(code) {
+  const raw = String(code || '').trim();
+  const numeric = /^[\d\s-]+$/.test(raw);
+  const c = numeric ? raw.replace(/\D/g, '').replace(/^0+/, '') : raw;
+  const matches = f => f && (f.barcodes || (f.barcode ? [f.barcode] : [])).some(x => {
+    const v = String(x);
+    return numeric ? /^\d+$/.test(v) && v.replace(/^0+/, '') === c : v === c;
+  });
+  const mine = (S.customFoods || []).slice().reverse().find(matches);
+  if (mine) return mine;
   await loadFoodDB();
-  const c = String(code || '').replace(/\D/g, '').replace(/^0+/, '');
-  return FOODB.barcodes ? FOODB.barcodes.get(c) || null : null;
+  const indexed = numeric && FOODB.barcodes ? FOODB.barcodes.get(c) : null;
+  return indexed || (Array.isArray(S.onlineFoods) ? S.onlineFoods.find(matches) : null) || null;
 }
