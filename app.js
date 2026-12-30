@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -356,6 +356,7 @@ function viewHoy() {
   if (todayW.length) h += '<div class="list">' + todayW.map(w => '<div class="item"><div class="ico">✅</div><div class="grow"><b>' + esc(w.name) + '</b><span>' + w.minutes + ' min · ' + (w.exercises || []).length + ' ejercicios</span></div><div class="kcal">' + r0(w.kcal) + '<small>kcal</small></div></div>').join('') + '</div>';
   else h += '<div class="empty">Todavía no registras entreno hoy.</div>' + (nextRoutine ? '<button class="btn primary block" data-act="train-start" data-id="' + nextRoutine.id + '">▶️ Entrenar ahora: ' + esc(nextRoutine.name) + '</button>' : '<button class="btn block" data-act="tab" data-tab="rutinas">Crear mi primera rutina</button>');
   h += '<button class="btn block" data-act="free-workout" style="margin-top:8px">📝 Registrar entreno libre</button>';
+  h += '<button class="btn block" data-act="describe-workout" style="margin-top:8px">✍️ Describe tu entreno</button>';
   h += '</div>';
   h += '<div class="grid2"><div class="card tight"><div class="between"><h3>😴 Sueño</h3></div><div style="font-size:22px;font-weight:800;margin:6px 0">' + (S.sleep[d] ? S.sleep[d] + ' h' : '—') + '</div><button class="btn sm block" data-act="log-sleep">Registrar</button></div><div class="card tight"><div class="between"><h3>👟 Pasos</h3></div><div style="font-size:22px;font-weight:800;margin:6px 0">' + (S.steps[d] ? num(S.steps[d]).toLocaleString('es-MX') : '—') + '</div><button class="btn sm block" data-act="log-steps">Registrar</button></div></div>';
   h += weeklySummaryCard();
@@ -1123,6 +1124,7 @@ function viewRutinas() {
   let h = '<h1>Rutinas</h1><p class="sub">Crea tus rutinas, entrena guiado y lleva tus récords.</p>';
   h += qrButton();
   h += '<div class="seg" style="margin-bottom:12px">' + [['mias', 'Mis rutinas'], ['programas', 'Programas'], ['biblio', 'Ejercicios'], ['historial', 'Historial']].map(([k, l]) => '<button data-act="rtab" data-k="' + k + '" class="' + (R_TAB === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
+  h += '<button class="btn primary block" data-act="describe-workout" style="margin-bottom:8px">✍️ Describe tu entreno</button>';
   h += '<button class="btn block" data-act="free-workout" style="margin-bottom:12px">📝 Registrar entreno libre</button>';
   h += '<div class="quick"><button data-act="train-pick"><span class="e">▶️</span>Entrenar</button><button data-act="open-timer"><span class="e">⏱️</span>Timer</button><button data-act="open-combos"><span class="e">🥊</span>Combos</button><button data-act="open-calendar"><span class="e">📅</span>Calendario</button></div>';
   if (R_TAB === 'mias') {
@@ -1292,10 +1294,12 @@ function trainPick() {
     (TRAIN ? '<button class="opt on" data-resume><span class="e">↩️</span><div>Continuar entrenamiento actual<small>' + esc(TRAIN.name) + '</small></div></button>' : '') +
     S.routines.map(r => '<button class="opt" data-id="' + esc(r.id) + '"><span class="e">▶️</span><div>' + esc(r.name) + '<small>' + r.exercises.length + ' ejercicios · ~' + routineMinutes(r) + ' min</small></div></button>').join('') +
     '<button class="opt" data-live><span class="e">▶️</span><div>Entrenar libre ahora<small>Agrega ejercicios mientras entrenas</small></div></button>' +
+    '<button class="opt" data-describe><span class="e">✍️</span><div>Describe tu entreno<small>Escribe o dicta lo que hiciste y lo registramos</small></div></button>' +
     '<button class="opt" data-log><span class="e">📝</span><div>Registrar entreno libre<small>Anota un entrenamiento que ya hiciste</small></div></button>' +
     (!S.routines.length ? '<button class="opt" data-programs><span class="e">📋</span><div>Ver programas listos</div></button>' : ''));
   sh.el.onclick = async (e) => {
     if (e.target.closest('[data-resume]')) { sh.close(); showTrain(); return; }
+    if (e.target.closest('[data-describe]')) { sh.close(); describeWorkoutSheet(); return; }
     if (e.target.closest('[data-log]')) { sh.close(); freeWorkoutSheet(); return; }
     if (e.target.closest('[data-programs]')) { sh.close(); R_TAB = 'programas'; go('rutinas'); return; }
     const b = e.target.closest('[data-id]'), live = e.target.closest('[data-live]');
@@ -1497,9 +1501,10 @@ function drawTrain() {
   const scroll = m.scrollTop;
   const e = TRAIN.ex[TRAIN.idx];
   if (!e) {
-    m.innerHTML = '<div class="inner"><div class="between"><h2>' + esc(TRAIN.name) + '</h2><button class="x" id="trclose">✕</button></div><div class="card empty" style="margin-top:20px">Agrega tu primer ejercicio.</div><button class="btn primary block" id="tradd">＋ Agregar ejercicio</button></div>';
+    m.innerHTML = '<div class="inner"><div class="between"><h2>' + esc(TRAIN.name) + '</h2><button class="x" id="trclose">✕</button></div><div class="card empty" style="margin-top:20px">Agrega tu primer ejercicio.</div><button class="btn primary block" id="tradd">＋ Agregar ejercicio</button><button class="btn block" id="trdescribe" style="margin-top:8px">✍️ Describe tu entreno</button></div>';
     $('#trclose', m).onclick = () => { stopWork(); TRAIN = null; m.remove(); T.mode = null; pill(); };
     $('#tradd', m).onclick = () => pickExercise(addTrainingExercise);
+    $('#trdescribe', m).onclick = () => describeDuringTraining();
     m.oninput = null; m.onchange = null; m.onclick = null;
     return;
   }
@@ -1511,7 +1516,7 @@ function drawTrain() {
   const workHtml = WORK ? '<div class="card work-timer" id="workPanel"><div class="phase">' + esc(WORK.ex.name) + ' · ' + (WORK.ex.type === 'rounds' ? 'Round ' : 'Serie ') + (WORK.ex.sets.indexOf(WORK.s) + 1) + '</div><div class="bigtime" id="workDisplay">' + fmtT(workRemaining()) + '</div><div class="bar"><i id="workBar" style="background:var(--acc);width:' + ((1 - workRemaining() / WORK.total) * 100) + '%"></i></div><div class="row wrap-row" style="justify-content:center;margin-top:12px"><button class="btn sm" id="workPause">' + (WORK.running ? '⏸ Pausar' : '▶ Continuar') + '</button><button class="btn sm primary" id="workEnd">✓ Terminar serie</button><button class="btn sm" id="workCancel">Cancelar</button></div></div>' : '';
   m.innerHTML = '<div class="inner"><div class="between"><div><h2>' + esc(TRAIN.name) + '</h2><div class="small muted">' + doneSets + '/' + totalSets + ' series · ' + elapsed + ' min</div></div><button class="x" id="trclose" aria-label="Cerrar">✕</button></div>' +
     '<div class="bar" style="margin:10px 0 14px"><i style="width:' + (doneSets / totalSets * 100) + '%;background:var(--acc)"></i></div>' +
-    '<div class="chips">' + TRAIN.ex.map((x, i) => '<button class="chip ' + (i === TRAIN.idx ? 'on' : '') + '" data-go="' + i + '">' + (x.sets.every(s => s.done) ? '✓ ' : '') + (i + 1) + '. ' + esc(x.name) + '</button>').join('') + '<button class="chip" data-add-train>＋ Ejercicio</button></div>' +
+    '<div class="chips">' + TRAIN.ex.map((x, i) => '<button class="chip ' + (i === TRAIN.idx ? 'on' : '') + '" data-go="' + i + '">' + (x.sets.every(s => s.done) ? '✓ ' : '') + (i + 1) + '. ' + esc(x.name) + '</button>').join('') + '<button class="chip" data-add-train>＋ Ejercicio</button><button class="chip" data-describe-train>✍️ Describe tu entreno</button></div>' +
     (TRAIN.idx === 0 && TRAIN.warmup ? '<details class="card tight"><summary>🔥 Calentamiento' + (TRAIN.warmupMin ? ' · ' + TRAIN.warmupMin + ' min' : '') + '</summary><div class="small muted" style="line-height:1.5">' + esc(TRAIN.warmup) + '</div>' + (TRAIN.warmupMin ? '<button class="btn sm" data-phase-timer="' + (TRAIN.warmupMin * 60) + '" style="margin-top:8px">⏱ Iniciar calentamiento</button>' : '') + '</details>' : '') +
     workHtml +
     '<div class="card"><div class="between"><div class="row"><span style="font-size:30px">' + (info ? info.i : '🏋️') + '</span><div><h2 style="font-size:19px">' + esc(e.name) + '</h2><div class="small muted">' + (info ? info.m + ' · ' + info.e : 'Ejercicio personalizado') + (e.group ? ' · <span class="tag">' + esc(e.group) + '</span>' : '') + '</div></div></div>' + (info ? '<button class="icon-btn" data-act="ex-detail" data-n="' + esc(e.name) + '">ℹ️</button>' : '') + '</div>' +
@@ -1538,6 +1543,7 @@ function drawTrain() {
   $('#trclose', m).onclick = async () => { if (await confirmBox('¿Salir del entrenamiento? Puedes terminarlo y guardarlo.', 'Salir')) { stopWork(); stopTick(); T.running = false; T.mode = null; pill(); m.remove(); } };
   $$('[data-go]', m).forEach(b => b.onclick = () => { TRAIN.idx = +b.dataset.go; drawTrain(); });
   $('[data-add-train]', m).onclick = () => pickExercise(addTrainingExercise);
+  $('[data-describe-train]', m).onclick = () => describeDuringTraining();
   $('#trnotes', m).oninput = (ev) => { e.notes = ev.target.value; };
   $$('.train-set', m).forEach(row => {
     const s = e.sets[+row.dataset.s], d = $('details', row);
@@ -1632,7 +1638,7 @@ async function finishTraining() {
     const done = TRAIN.ex.filter(x => x.sets.some(s => s.done));
     if (!done.length && !(await confirmBox('No marcaste ninguna serie. ¿Guardar de todos modos?', 'Guardar'))) return;
     const before = personalRecords();
-    const exercises = TRAIN.ex.map(x => ({ name: x.name, type: x.type, rest: x.rest, notes: x.notes || '', sets: x.sets.map(cleanSet) }));
+    const exercises = TRAIN.ex.map(x => ({ name: x.name, type: x.type, rest: x.rest, notes: x.notes || '', sets: x.sets.map(cleanSet), ...(x.met ? { met: x.met } : {}) }));
     const met = weightedMet(done.length ? exercises.map(x => ({ ...x, sets: x.sets.filter(s => s.done) })) : exercises.map(x => ({ ...x, sets: x.sets.map(s => ({ ...s, done: true })) })));
     const w = { id: uid(), d: dkey(), t: new Date().toTimeString().slice(0, 5), name: TRAIN.name, minutes, kcal: r0(estimateKcal(met, minutes, S.profile.weight)), exercises };
     S.workouts.push(w); save();
@@ -1707,7 +1713,7 @@ function freeWorkoutSheet(opts = {}) {
   let dirty = false;
   if (!w.met) w.met = 5;
   const sh = openSheet(orig ? 'Editar entrenamiento' : 'Registrar entreno libre',
-    '<label class="f">Nombre del entrenamiento</label><input class="inp" id="fwname" value="' + esc(w.name) + '" placeholder="Ej. Box y pierna">' +
+    '<button class="btn primary block" id="fwdescribe" style="margin-bottom:6px">✍️ Describe tu entreno</button><label class="f">Nombre del entrenamiento</label><input class="inp" id="fwname" value="' + esc(w.name) + '" placeholder="Ej. Box y pierna">' +
     '<div class="grid2"><div><label class="f">Fecha</label><input class="inp" type="date" id="fwdate" max="' + dkey() + '" value="' + esc(w.d) + '"></div><div><label class="f">Hora</label><input class="inp" type="time" id="fwtime" value="' + esc(w.t || '') + '"></div></div>' +
     '<p class="small muted" style="line-height:1.5">Anota tu entreno después de hacerlo. Llena solo los campos que apliquen; los valores de cada serie se repiten para todas las series.</p>' +
     '<div id="fwex"></div><div class="row"><button class="btn primary block" id="fwadd">＋ Agregar ejercicio</button></div>' +
@@ -1816,6 +1822,20 @@ function freeWorkoutSheet(opts = {}) {
       c.ex.sets.splice(+c.sr.dataset.set, 1); dirty = true; draw();
     }
   });
+  $('#fwdescribe', el).onclick = () => {
+    const existing = !!source || !!opts.routine || !!opts.exercise || dirty || w.exercises.length > 0 || !!$('#fwname', el).value.trim() || !!$('#fwnotes', el).value.trim();
+    const d = $('#fwdate', el).value || w.d;
+    if (!existing) { describeWorkoutSheet({ date: d, time: $('#fwtime', el).value, parent: sh }); return; }
+    describeWorkoutSheet({ date: d, onAppend: parsed => {
+      if (!sh.el.isConnected) { toast('El registro anterior ya se cerró'); return false; }
+      w.exercises.push(...parsed.exercises.map(prepare));
+      if (!$('#fwname', el).value.trim()) $('#fwname', el).value = parsed.name;
+      const notes = $('#fwnotes', el);
+      if (parsed.notes) notes.value = notes.value.trim() ? notes.value.trim() + String.fromCharCode(10) + parsed.notes : parsed.notes;
+      dirty = true; durManual = false; kcalManual = false; draw();
+      return true;
+    } });
+  };
   $('#fwadd', el).onclick = () => pickExercise(name => {
     dirty = true;
     const p = newExercise(name);
@@ -2438,6 +2458,7 @@ document.addEventListener('click', async (ev) => {
     case 'template-add': addTemplate(+ds.i); R_TAB = 'mias'; render(); break;
     case 'train-pick': trainPick(); break;
     case 'free-workout': freeWorkoutSheet({ date: ds.d || dkey() }); break;
+    case 'describe-workout': describeWorkoutSheet({ date: ds.d || dkey() }); break;
     case 'train-start': startTraining(ds.id); break;
     case 'open-timer': closeAllSheets(); openRestTimer(T.mode === 'rest' && T.running); break;
     case 'open-combos': closeAllSheets(); openCombos(); break;
