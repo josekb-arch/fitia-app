@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FitIA · Rutinas, comida y progreso</title>
+<meta name="description" content="FitIA: registra tu comida, crea rutinas, entrena box y sigue tu progreso. Funciona sin conexión.">
+<meta name="theme-color" content="#0B0F0C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FitIA">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand"><img src="icons/icon-192.png" alt="" width="30" height="30"><span>Fit<span class="acc">IA</span></span></div>
+    <div class="top-actions">
+      <span id="offlineBadge" class="badge hidden">Sin conexión</span>
+      <button class="icon-btn" data-act="open-tools" aria-label="Herramientas">🧰</button>
+      <button class="icon-btn" data-act="open-settings" aria-label="Ajustes">⚙️</button>
+    </div>
+  </header>
+  <main id="view" tabindex="-1"></main>
+  <nav id="tabbar" aria-label="Navegación">
+    <button data-tab="hoy"><span class="ti">🏠</span><span>Hoy</span></button>
+    <button data-tab="comida"><span class="ti">🍽️</span><span>Comida</span></button>
+    <button data-tab="rutinas"><span class="ti">🏋️</span><span>Rutinas</span></button>
+    <button data-tab="ia"><span class="ti">✨</span><span>IA</span></button>
+    <button data-tab="progreso"><span class="ti">📈</span><span>Progreso</span></button>
+  </nav>
+</div>
+<div id="sheetRoot"></div>
+<div id="modalRoot"></div>
+<div id="toast" role="status"></div>
+<div id="timerPill" class="hidden"></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
