@@ -1,0 +1,1551 @@
+/* ===================== FitIA v1.4.0 · Rutinas con IA completas =====================
+   Generador sin conexión (y con IA usando las mismas opciones y el mismo formato) de sesiones
+   estructuradas: calentamiento, bloque principal, finalizador opcional y vuelta a la calma.
+   Incluye sesiones de box por rounds, caminata y cardio/aire libre, planes de 4/8 semanas,
+   progresión según el historial, cambiar ejercicio, regenerar, guardar y entrenar. */
+(function () {
+'use strict';
+
+/* ---------- catálogo de ejercicios con banda (nuevo equipo) ---------- */
+[
+  ['Sentadilla con banda', 'Piernas', 4, ['Pisa la banda con los pies al ancho de hombros.', 'Sujeta los extremos a la altura de los hombros.', 'Baja y sube manteniendo la tensión.']],
+  ['Press de pecho con banda', 'Pecho', 4, ['Pasa la banda por tu espalda.', 'Empuja al frente con los brazos.', 'Regresa controlado.']],
+  ['Remo con banda', 'Espalda', 4, ['Sujeta la banda al frente con los brazos estirados.', 'Jala hacia el abdomen juntando los omóplatos.', 'Regresa lento.']],
+  ['Jalón con banda', 'Espalda', 3.5, ['Ancla la banda arriba.', 'Jala hacia el pecho con los codos hacia abajo.', 'Sube controlado.']],
+  ['Press de hombros con banda', 'Hombros', 4, ['Pisa la banda.', 'Empuja hacia arriba.', 'Baja controlado.']],
+  ['Curl de bíceps con banda', 'Brazos', 3, ['Pisa la banda.', 'Flexiona los codos sin moverlos.', 'Baja lento.']],
+  ['Caminata lateral con banda', 'Glúteos', 4, ['Banda arriba de las rodillas.', 'Media sentadilla.', 'Da pasos laterales sin juntar las rodillas.']],
+  ['Puente de glúteo con banda', 'Glúteos', 4, ['Banda arriba de las rodillas, boca arriba.', 'Sube la cadera y abre un poco las rodillas.', 'Baja controlado.']],
+  ['Pallof press con banda', 'Core', 3, ['Banda anclada a un lado.', 'Empuja al frente sin que el tronco gire.', 'Regresa lento.']]
+].forEach(([n, m, met, s]) => { if (!EXERCISES.some(e => e.n === n)) EXERCISES.push({ n, m, e: 'Banda', met, i: '🎗️', s }); });
+
+/* ---------- opciones ---------- */
+const CX_FOCUS = QR_FOCUS.concat([['caminar', '🚶 Caminar'], ['airelibre', '🌳 Cardio / aire libre']]);
+const CX_EQUIP = [['nada', '🤸 Nada / peso corporal'], ['costal', '🥊 Costal'], ['guantes', '🧤 Guantes'], ['cuerda', '🪢 Cuerda'], ['mancuernas', 'Mancuernas'], ['barra', 'Barra'], ['banda', 'Banda'], ['banca', 'Banca'], ['dominadas', 'Barra de dominadas'], ['bici', '🚲 Bici'], ['alberca', '🏊 Alberca']];
+const CX_GOALS = [['bajar', '🔥 Bajar grasa'], ['musculo', '💪 Músculo'], ['fuerza', '🏋️ Fuerza'], ['resistencia', '🫀 Resistencia'], ['box', '🥊 Box técnico'], ['movilidad', '🧘 Movilidad'], ['caminar', '🚶 Caminar']];
+const CX_LEVELS = [['principiante', 'Principiante'], ['intermedio', 'Intermedio'], ['avanzado', 'Avanzado']];
+const CX_INT = [['suave', 'Suave'], ['moderada', 'Moderada'], ['alta', 'Alta']];
+const CX_INJ = [['rodilla', 'Rodilla'], ['espalda', 'Espalda baja'], ['hombro', 'Hombro'], ['muneca', 'Muñeca'], ['tobillo', 'Tobillo'], ['cuello', 'Cuello'], ['codo', 'Codo'], ['cadera', 'Cadera']];
+const CX_WD = [[1, 'L'], [2, 'M'], [3, 'M'], [4, 'J'], [5, 'V'], [6, 'S'], [0, 'D']];
+const CX_WD_FULL = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const CX_DEFAULT_DAYS = { 1: [1], 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 6], 5: [1, 2, 3, 5, 6], 6: [1, 2, 3, 4, 5, 6] };
+const lbl = (arr, k) => (arr.find(x => x[0] === k) || [k, k])[1];
+const plain = (s) => String(s).replace(/^[^\p{L}\p{N}]+/u, '').trim();
+
+/* ---------- seguridad (mismos límites que antes) ---------- */
+const cxSafe = () => qrSafe();
+const cxLevel = (cfg) => cfg.level || S.profile.level || 'principiante';
+const cxBeginner = (cfg) => cxLevel(cfg) === 'principiante';
+const cxGentle = (cfg) => cxSafe() || cxBeginner(cfg);
+function cxRpeCap(cfg) {
+  let cap = cxSafe() ? 7 : cxLevel(cfg) === 'avanzado' ? 8 : 7;
+  if (cfg.intensity === 'suave') cap = Math.min(cap, 5);
+  if (cfg.intensity === 'moderada') cap = Math.min(cap, 6);
+  return cap;
+}
+function cxBaseRpe(cfg) {
+  const b = cfg.intensity === 'suave' ? 5 : cfg.intensity === 'alta' ? 7 : 6;
+  return Math.min(b, cxRpeCap(cfg));
+}
+const CX_ADV = /Muscle-up|Pistol squat|Salto al cajón|L-sit|Flexiones explosivas|Jumping lunges|Sprints|Peso muerto convencional|Sentadilla frontal|Remo al mentón|Rueda abdominal|Gancho al hígado/;
+function cxLevelOk(e, cfg) {
+  if (!e) return false;
+  if (cxSafe() && /Escalada|Esquí|Snowboard|Lucha|Rugby|Hockey/.test(e.n) && cxBeginner(cfg)) return false;
+  if ((cxSafe() || cxBeginner(cfg)) && CX_ADV.test(e.n)) return false;
+  if (cxSafe() && /Barra y banco/.test(e.e) && cxBeginner(cfg)) return false;
+  return true;
+}
+function cxEquipOk(e, cfg) {
+  const eq = e.e, sel = cfg.equip || [];
+  if (eq === 'Peso corporal' || eq === 'Sin equipo') return true;
+  if (eq === 'Banda') return sel.includes('banda');
+  if (eq === 'Costal') return sel.includes('costal');
+  if (eq === 'Guantes') return true; // sombra y técnica se pueden hacer sin guantes
+  if (eq === 'Cuerda') return sel.includes('cuerda');
+  if (eq === 'Mancuernas') return sel.includes('mancuernas');
+  if (eq === 'Barra') return sel.includes('barra');
+  if (eq === 'Barra y banco') return sel.includes('barra') && sel.includes('banca');
+  if (eq === 'Barra de dominadas') return sel.includes('dominadas');
+  if (eq === 'Bicicleta') return sel.includes('bici');
+  if (eq === 'Alberca') return sel.includes('alberca');
+  if (eq === 'Máquina' || eq === 'Polea') return false;
+  return false;
+}
+
+/* ---------- lesiones / zonas a evitar ---------- */
+const CX_INJ_RULES = {
+  rodilla: /salto|jump|burpee|zancada|lunge|sentadilla|pistol|step-up|prensa|extensión de piernas|hack|correr|carrera|trote|trotar|sprint|skipping|rodillas arriba|escalador|mountain|bear crawl|cangrejo|cosaco|tijera|escaladora|voleibol|básquet|fútbol|tenis|pádel|bádminton|frontón|kickboxing|muay|artes marciales|karate|hockey|rugby|tocho|porristas|gimnasia|baile aeróbico|saltar la cuerda|patinar/i,
+  espalda: /peso muerto|buenos días|remo con barra|russian|v-ups|elevación de piernas|hiperextens|crunch|sit-up|abdominales de boxeador|burpee|saltos|salto|sentadilla con barra|sentadilla frontal|press militar|swing|hollow|correr|carrera|sprint|remo en máquina \(cardio\)|kayak|canotaje|escalada|lucha/i,
+  hombro: /press de banca|press inclinado|press declinado|press militar|press de hombros|press arnold|press de pecho|elevaciones|pájaros|pike|dominadas|jalón|fondos|lagartija|flexiones|flexión|burpee|plancha|escalador|mountain|bear crawl|cangrejo|muscle|remo al mentón|aperturas|cruces|pec deck|pullover|natación|surf|paddle|kayak|canotaje|voleibol|tenis|bádminton|escalada|lanzar/i,
+  muneca: /lagartija|flexiones|flexión|plancha|burpee|fondos|bear crawl|cangrejo|mountain|escalador|pike|muscle|curl de muñeca|press de banca con barra|costal|manoplas|golpes al aire|uppercut|gancho|jab|burpee de boxeador|voleibol|básquet|escalada|skate/i,
+  tobillo: /salto|jump|sprint|correr|carrera|trote|trotar|cuerda|skipping|tijera|burpee|rodillas arriba|talones|escaladora|voleibol|básquet|fútbol|tenis|pádel|patinar|skate|senderismo|caminar con pendiente|caminar en arena|caminar en la playa|escalada/i,
+  cuello: /press francés|encogimientos|puente|abdominales|crunch|escalada|lucha|judo/i,
+  codo: /fondos|press francés|lagartija|flexiones|flexión|dominadas|jalón|curl|extensión de tríceps|costal|manoplas|golpes|uppercut|gancho|jab|tenis|pádel|escalada|muscle/i,
+  cadera: /zancada|sentadilla profunda|cosaco|pistol|peso muerto|salto|jump|sprint|correr|carrera|burpee|patada de glúteo|abducción|fútbol|artes marciales|kickboxing|muay|karate/i
+};
+const CX_INJ_OK = { rodilla: /sentadilla en pared|puente de glúteo/ };
+function cxInjuryOk(e, cfg) {
+  const inj = cfg.injuries || [];
+  for (const k of inj) {
+    const re = CX_INJ_RULES[k]; if (!re) continue;
+    if (CX_INJ_OK[k] && CX_INJ_OK[k].test(e.n)) continue;
+    if (re.test(e.n)) return false;
+  }
+  return true;
+}
+const cxUsable = (e, cfg) => !!e && cxEquipOk(e, cfg) && cxLevelOk(e, cfg) && cxInjuryOk(e, cfg);
+const cxHas = (cfg, k) => (cfg.injuries || []).includes(k);
+
+/* ---------- cómo se hace: claves técnicas y error común ---------- */
+const CX_CUES = {
+  'Press de banca con barra': [['Omóplatos juntos y apoyados en el banco', 'Baja la barra a la parte media del pecho', 'Muñecas rectas sobre los codos'], 'Rebotar la barra en el pecho'],
+  'Press de banca inclinado con barra': [['Banco a 30-45 grados', 'Baja a la parte alta del pecho', 'Pies firmes en el suelo'], 'Arquear demasiado la espalda'],
+  'Press de banca con mancuernas': [['Omóplatos juntos', 'Baja las mancuernas a los lados del pecho', 'Empuja sin chocar las mancuernas'], 'Bajar los codos muy abiertos (90°)'],
+  'Press inclinado con mancuernas': [['Banco inclinado 30-45°', 'Controla la bajada 2 segundos', 'Empuja arriba sin bloquear de golpe'], 'Usar un peso que te obligue a arquear la espalda'],
+  'Press declinado con mancuernas': [['Sujétate bien al banco', 'Baja a la parte baja del pecho', 'Empuja hacia arriba'], 'Bajar demasiado rápido'],
+  'Aperturas con mancuernas': [['Codos ligeramente flexionados', 'Abre en arco amplio', 'Junta las mancuernas arriba como abrazando'], 'Bajar más allá de la línea del pecho'],
+  'Fondos en paralelas': [['Hombros abajo, lejos de las orejas', 'Inclina un poco el torso al frente', 'Baja hasta que el brazo quede paralelo al suelo'], 'Bajar demasiado y cargar el hombro'],
+  'Lagartijas (flexiones)': [['Cuerpo recto de cabeza a talones', 'Manos un poco más abiertas que los hombros', 'Codos a unos 45° del cuerpo'], 'Dejar caer la cadera'],
+  'Lagartijas inclinadas': [['Manos en una banca o pared', 'Cuerpo recto', 'Pecho hacia el apoyo'], 'Subir la cadera'],
+  'Lagartijas diamante': [['Manos juntas formando un diamante', 'Codos pegados al cuerpo', 'Baja controlado'], 'Abrir los codos hacia los lados'],
+  'Lagartijas declinadas': [['Pies elevados en una banca', 'Cuerpo recto', 'Baja el pecho al suelo'], 'Hundir la zona lumbar'],
+  'Pullover con mancuerna': [['Acostado, mancuerna sobre el pecho', 'Lleva la mancuerna atrás con brazos casi rectos', 'Regresa con pecho y espalda'], 'Arquear la espalda baja'],
+  'Dominadas': [['Agarre un poco más ancho que hombros', 'Empieza con los omóplatos hacia abajo', 'Sube hasta pasar la barbilla la barra'], 'Balancearte para subir'],
+  'Dominadas supinas': [['Palmas hacia ti', 'Pecho hacia la barra', 'Baja lento'], 'Soltarte de golpe al bajar'],
+  'Remo con barra': [['Torso inclinado con espalda recta', 'Jala la barra al abdomen', 'Junta los omóplatos'], 'Redondear la espalda'],
+  'Remo con mancuerna a una mano': [['Rodilla y mano apoyadas en la banca', 'Espalda recta', 'Jala el codo hacia la cadera'], 'Girar el tronco para subir la mancuerna'],
+  'Remo invertido': [['Cuerpo recto bajo una barra o mesa firme', 'Jala el pecho hacia la barra', 'Baja controlado'], 'Dejar caer la cadera'],
+  'Peso muerto convencional': [['Barra pegada a las espinillas', 'Espalda recta y abdomen firme', 'Empuja el suelo con los pies'], 'Redondear la espalda'],
+  'Peso muerto rumano': [['Rodillas apenas flexionadas', 'Lleva la cadera atrás', 'Siente el estiramiento en la parte de atrás de las piernas'], 'Bajar doblando mucho las rodillas'],
+  'Hiperextensiones': [['Sube hasta alinear el cuerpo', 'Aprieta glúteos', 'Baja controlado'], 'Subir más allá de la línea recta'],
+  'Encogimientos de hombros': [['Brazos rectos', 'Sube los hombros hacia las orejas', 'Baja lento'], 'Girar los hombros en círculos'],
+  'Superman': [['Boca abajo', 'Eleva brazos y piernas a la vez', 'Mantén 1-2 segundos'], 'Levantar demasiado y forzar la espalda'],
+  'Sentadilla con barra': [['Pies al ancho de hombros', 'Baja con la espalda recta', 'Rodillas en dirección de los pies'], 'Que las rodillas se metan hacia adentro'],
+  'Sentadilla goblet': [['Mancuerna pegada al pecho', 'Baja entre las piernas', 'Pecho arriba'], 'Levantar los talones'],
+  'Sentadilla libre': [['Pies al ancho de hombros', 'Cadera atrás y abajo', 'Rodillas hacia las puntas de los pies'], 'Despegar los talones o encorvar la espalda'],
+  'Sentadilla búlgara': [['Pie trasero sobre la banca', 'Baja recto', 'Rodilla delantera estable'], 'Dar un paso muy corto'],
+  'Sentadilla frontal': [['Barra apoyada al frente de los hombros', 'Codos altos', 'Baja con el torso vertical'], 'Dejar caer los codos'],
+  'Sentadilla sumo': [['Pies anchos y puntas hacia afuera', 'Baja con rodillas hacia afuera', 'Sube apretando glúteos'], 'Juntar las rodillas'],
+  'Zancadas': [['Da un paso al frente', 'Baja hasta que ambas rodillas queden a 90°', 'Empuja con el talón para volver'], 'Golpear la rodilla trasera contra el suelo'],
+  'Zancadas con mancuernas': [['Mancuernas a los lados', 'Paso firme al frente', 'Torso recto'], 'Inclinar el torso al frente'],
+  'Zancadas caminando': [['Avanza con pasos largos', 'Baja controlado', 'Mantén el equilibrio'], 'Pasos muy cortos'],
+  'Zancadas laterales': [['Paso amplio a un lado', 'Cadera atrás', 'La otra pierna queda recta'], 'Meter la rodilla hacia adentro'],
+  'Peso muerto sumo': [['Pies anchos', 'Espalda recta', 'Empuja el suelo y extiende la cadera'], 'Jalar con la espalda'],
+  'Elevación de talones (peso corporal)': [['De pie, puedes apoyarte en la pared', 'Sube a puntas', 'Baja lento'], 'Rebotar'],
+  'Sentadilla en pared': [['Espalda apoyada en la pared', 'Rodillas a 90° o menos si molesta', 'Respira constante'], 'Aguantar la respiración'],
+  'Step-ups': [['Pie completo sobre el banco o escalón', 'Sube empujando con el talón', 'Baja controlado'], 'Impulsarte con la pierna de abajo'],
+  'Sentadilla con salto': [['Baja a media sentadilla', 'Salta explosivo', 'Cae suave con rodillas flexionadas'], 'Caer con las piernas rectas'],
+  'Hip thrust': [['Espalda alta apoyada en la banca', 'Sube la cadera hasta alinear el cuerpo', 'Aprieta glúteos arriba'], 'Arquear la espalda baja'],
+  'Puente de glúteo': [['Boca arriba, rodillas flexionadas', 'Sube la cadera apretando glúteos', 'Baja sin tocar del todo'], 'Empujar con la espalda baja'],
+  'Patada de glúteo': [['En cuatro apoyos', 'Lleva el talón hacia el techo', 'No arquees la espalda'], 'Balancear la pierna'],
+  'Peso muerto a una pierna': [['Apoyo en una pierna', 'Cadera atrás, espalda recta', 'La pierna libre va hacia atrás'], 'Girar la cadera'],
+  'Puente de glúteo a una pierna': [['Una pierna arriba', 'Sube la cadera', 'Cadera nivelada'], 'Dejar caer un lado de la cadera'],
+  'Press militar con barra': [['Barra a la altura de los hombros', 'Abdomen firme', 'Empuja arriba sin arquear'], 'Arquear la espalda baja'],
+  'Press de hombros con mancuernas': [['Mancuernas a la altura de los hombros', 'Empuja arriba', 'Baja controlado'], 'Arquear la espalda'],
+  'Press Arnold': [['Palmas hacia ti al inicio', 'Gira mientras empujas', 'Regresa girando'], 'Hacerlo muy rápido'],
+  'Elevaciones laterales': [['Codos ligeramente flexionados', 'Sube hasta la altura de los hombros', 'Baja lento'], 'Usar impulso del cuerpo'],
+  'Elevaciones frontales': [['Brazos al frente', 'Sube hasta la altura de hombros', 'Baja controlado'], 'Balancearte'],
+  'Pájaros (deltoide posterior)': [['Torso inclinado, espalda recta', 'Abre los brazos a los lados', 'Aprieta omóplatos'], 'Subir con impulso'],
+  'Pike push-up': [['Cadera arriba en V invertida', 'Baja la cabeza hacia el suelo', 'Empuja'], 'Doblar demasiado los codos hacia afuera'],
+  'Curl de bíceps con barra': [['Codos pegados al cuerpo', 'Sube sin balancearte', 'Baja lento'], 'Usar la espalda para subir'],
+  'Curl de bíceps con mancuernas': [['Codos quietos', 'Gira la palma hacia arriba al subir', 'Baja controlado'], 'Balancear el cuerpo'],
+  'Curl martillo': [['Palmas enfrentadas', 'Sube sin girar la muñeca', 'Baja lento'], 'Mover los codos al frente'],
+  'Curl concentrado': [['Codo apoyado en el muslo', 'Sube completo', 'Baja lento'], 'Despegar el codo'],
+  'Extensión de tríceps sobre la cabeza': [['Mancuerna detrás de la cabeza', 'Codos apuntando al frente', 'Extiende arriba'], 'Abrir los codos'],
+  'Fondos en banca': [['Manos en la banca detrás de ti', 'Baja flexionando los codos', 'Codos hacia atrás'], 'Bajar demasiado y cargar el hombro'],
+  'Patada de tríceps': [['Torso inclinado', 'Brazo pegado al cuerpo', 'Extiende el codo hacia atrás'], 'Mover el hombro'],
+  'Curl de muñeca': [['Antebrazos apoyados', 'Flexiona solo las muñecas', 'Baja lento'], 'Usar peso excesivo'],
+  'Lagartijas cerradas': [['Manos al ancho de hombros', 'Codos pegados', 'Cuerpo recto'], 'Abrir los codos'],
+  'Plancha': [['Antebrazos y puntas de pie', 'Cuerpo recto', 'Aprieta abdomen y glúteos'], 'Subir o hundir la cadera'],
+  'Plancha lateral': [['Apoyo en un antebrazo', 'Cadera arriba', 'Cuerpo alineado'], 'Dejar caer la cadera'],
+  'Crunch abdominal': [['Espalda baja apoyada', 'Sube los hombros con el abdomen', 'Baja lento'], 'Jalar el cuello con las manos'],
+  'Crunch bicicleta': [['Codo a la rodilla contraria', 'Espalda baja pegada', 'Movimiento controlado'], 'Jalar el cuello'],
+  'Elevación de piernas': [['Piernas casi rectas', 'Sube a 90°', 'Baja sin tocar el suelo'], 'Despegar la espalda baja'],
+  'Elevación de rodillas colgado': [['Colgado de la barra', 'Sube las rodillas al pecho', 'Baja sin balancearte'], 'Balancearte'],
+  'Russian twist': [['Torso inclinado atrás', 'Gira el tronco a cada lado', 'Espalda recta'], 'Girar solo los brazos'],
+  'Mountain climbers': [['Posición de plancha', 'Lleva rodillas al pecho alternando', 'Cadera estable'], 'Subir la cadera'],
+  'Dead bug': [['Boca arriba, espalda baja pegada', 'Baja brazo y pierna contrarios', 'Alterna lento'], 'Arquear la espalda baja'],
+  'Bird dog': [['En cuatro apoyos', 'Extiende brazo y pierna contrarios', 'Cadera nivelada'], 'Girar la cadera'],
+  'Toques de talón': [['Boca arriba, hombros elevados', 'Toca cada talón alternando', 'Abdomen firme'], 'Jalar el cuello'],
+  'Hollow hold': [['Espalda baja pegada al suelo', 'Eleva hombros y piernas', 'Mantén respirando'], 'Despegar la espalda baja'],
+  'V-ups': [['Boca arriba', 'Sube piernas y tronco a la vez', 'Baja controlado'], 'Hacerlo con impulso'],
+  'Plancha con toque de hombro': [['Plancha alta', 'Toca el hombro contrario', 'Cadera quieta'], 'Balancear la cadera'],
+  'Abdominales de boxeador': [['Sube el tronco', 'Gira lanzando un golpe', 'Alterna lados'], 'Jalar el cuello'],
+  'Sombra de boxeo': [['Guardia arriba, barbilla abajo', 'Lanza combinaciones moviéndote', 'Regresa siempre a la guardia'], 'Bajar las manos después de golpear'],
+  'Costal (saco pesado)': [['Vendas y guantes puestos', 'Golpea con los nudillos alineados', 'Gira cadera y pie en cada golpe'], 'Empujar el costal en lugar de golpear'],
+  'Costal por rounds': [['Trabaja por rounds con descansos', 'Combina golpes rectos y circulares', 'Muévete alrededor del costal'], 'Quedarte parado frente al costal'],
+  'Manoplas': [['Con un compañero o entrenador', 'Responde a las señales', 'Regresa a la guardia'], 'Mirar tus manos en vez de las manoplas'],
+  'Saltar la cuerda': [['Saltos pequeños de puntas', 'Codos pegados', 'Gira la cuerda con las muñecas'], 'Saltar muy alto'],
+  'Jab-recto (1-2)': [['Jab con la mano adelantada', 'Recto girando cadera y pie trasero', 'Regresa a la guardia'], 'Dejar la mano abajo después del jab'],
+  'Gancho al hígado': [['Baja el nivel con las piernas', 'Gancho corto con giro de cadera', 'Codo a 90°'], 'Hacer un gancho muy abierto'],
+  'Uppercut': [['Flexiona un poco las rodillas', 'Sube el puño desde abajo con giro', 'Palma hacia ti'], 'Echar el cuerpo hacia atrás'],
+  'Esquivas y slips': [['Mueve la cabeza fuera de la línea', 'Flexiona un poco las rodillas', 'Guardia arriba'], 'Agacharte doblando solo la cintura'],
+  'Footwork de boxeo': [['Pasos cortos', 'Nunca cruces los pies', 'Mantén la base'], 'Cruzar los pies al moverte'],
+  'Golpes al aire con mancuernas ligeras': [['Mancuernas de 1-2 kg', 'Golpes controlados', 'No bloquees los codos'], 'Usar mancuernas pesadas'],
+  'Burpee de boxeador': [['Baja a plancha', 'Levántate y lanza 1-2', 'Ritmo constante'], 'Caer pesado al suelo'],
+  'Sombra con desplazamientos': [['Muévete por todo el espacio', 'Combina ataques y salidas laterales', 'Guardia arriba'], 'Moverte sin golpear o golpear sin moverte'],
+  'Defensa con bloqueos': [['Bloquea con guantes y antebrazos', 'Absorbe sin cerrar los ojos', 'Responde con un contragolpe'], 'Bajar la otra mano al bloquear'],
+  'Caminata rápida': [['Paso rápido y postura erguida', 'Brazos activos', 'Respiración cómoda'], 'Dar pasos muy largos'],
+  'Trote': [['Ritmo en el que puedas hablar', 'Pisa suave', 'Hombros relajados'], 'Salir demasiado rápido'],
+  'Carrera': [['Ritmo exigente pero controlado', 'Respiración constante', 'Pisa debajo de tu cuerpo'], 'Tensar hombros y manos'],
+  'Jumping jacks': [['Salta abriendo piernas y subiendo brazos', 'Cae suave', 'Ritmo constante'], 'Caer con las rodillas rígidas'],
+  'Burpees': [['Baja a plancha', 'Pecho al suelo opcional', 'Salta arriba'], 'Hundir la cadera en la plancha'],
+  'Rodillas arriba': [['Corre en tu lugar', 'Sube rodillas a la cadera', 'Brazos activos'], 'Inclinarte hacia atrás'],
+  'Talones al glúteo': [['Corre en tu lugar', 'Lleva talones al glúteo', 'Postura erguida'], 'Inclinar el torso'],
+  'Escaladores': [['Plancha alta', 'Alterna rodillas al pecho', 'Cadera estable'], 'Rebotar la cadera'],
+  'Bicicleta estática': [['Asiento a la altura de la cadera', 'Pedalea constante', 'Espalda recta'], 'Asiento muy bajo'],
+  'Bicicleta al aire libre': [['Usa casco', 'Ritmo moderado', 'Respeta el tráfico'], 'Ir sin casco'],
+  'Natación': [['Respira de forma coordinada', 'Cuerpo alineado', 'Ritmo constante'], 'Levantar mucho la cabeza'],
+  'Saltos de tijera laterales': [['Salta de lado a lado', 'Cae suave', 'Rodillas flexionadas'], 'Caer rígido'],
+  'Skipping': [['Saltos cortos alternando pies', 'Puntas de pie', 'Brazos coordinados'], 'Saltar muy alto'],
+  'Pistol squat asistida': [['Sujétate de un apoyo', 'Baja en una pierna', 'Sube controlado'], 'Dejar que la rodilla se meta'],
+  'Fondos entre bancos': [['Manos en un banco detrás', 'Baja hasta 90°', 'Codos hacia atrás'], 'Alejar mucho la cadera del banco'],
+  'Plancha lateral con elevación': [['Plancha lateral', 'Baja y sube la cadera', 'Control'], 'Girar el tronco'],
+  'Superman hold': [['Boca abajo', 'Eleva pecho y piernas', 'Mantén respirando'], 'Aguantar la respiración'],
+  'Bear crawl': [['Cuatro apoyos, rodillas despegadas', 'Avanza mano y pie contrarios', 'Espalda plana'], 'Subir mucho la cadera'],
+  'Cangrejo (crab walk)': [['Sentado con manos atrás', 'Eleva la cadera', 'Desplázate'], 'Dejar caer la cadera'],
+  'Dominadas australianas': [['Barra baja, cuerpo inclinado', 'Jala el pecho a la barra', 'Cuerpo recto'], 'Doblar la cadera'],
+  'Sentadilla cosaco': [['Pies muy anchos', 'Baja hacia un lado', 'Alterna'], 'Despegar el talón de la pierna que baja'],
+  'Calentamiento articular': [['Círculos suaves de cuello, hombros, cadera, rodillas y tobillos', '10 repeticiones de cada uno', 'Sin rebotes'], 'Hacerlo rápido y con rebotes'],
+  'Rotación de tronco': [['De pie, pies firmes', 'Gira el tronco a los lados', 'Cadera estable'], 'Girar con impulso'],
+  'Balanceo de piernas': [['Sujétate de un apoyo', 'Balancea la pierna al frente y atrás', 'Luego a los lados'], 'Balancear con impulso fuerte'],
+  'Gato-vaca': [['En cuatro apoyos', 'Arquea y redondea la espalda', 'Sigue tu respiración'], 'Forzar el movimiento'],
+  'Estiramiento de isquiotibiales': [['Sentado, piernas extendidas', 'Inclínate al frente desde la cadera', 'Mantén 20-30 s sin rebotar'], 'Rebotar o redondear mucho la espalda'],
+  'Estiramiento de cuádriceps': [['De pie, talón al glúteo', 'Rodillas juntas', 'Mantén 20-30 s por pierna'], 'Arquear la espalda'],
+  'Estiramiento de pecho en puerta': [['Antebrazo en el marco', 'Gira el cuerpo suavemente', 'Mantén 20-30 s'], 'Forzar el hombro'],
+  'Estiramiento de hombros cruzado': [['Brazo cruzado al pecho', 'Empuja suave con el otro brazo', 'Mantén 20-30 s'], 'Jalar del codo con fuerza'],
+  'Estiramiento de tríceps': [['Mano detrás de la cabeza', 'Empuja el codo suavemente', 'Mantén 20-30 s'], 'Empujar demasiado'],
+  'Postura del niño': [['De rodillas, siéntate sobre los talones', 'Estira los brazos al frente', 'Respira lento'], 'Tensar los hombros'],
+  'Cobra': [['Boca abajo, manos bajo los hombros', 'Eleva el pecho suavemente', 'Hombros lejos de las orejas'], 'Forzar la espalda baja'],
+  'Estiramiento de cadera (zancada baja)': [['Zancada con rodilla trasera en el suelo', 'Lleva la cadera al frente', 'Mantén 20-30 s'], 'Arquear la espalda'],
+  'Estiramiento de glúteo (figura 4)': [['Boca arriba, tobillo sobre la rodilla contraria', 'Acerca la pierna al pecho', 'Mantén 20-30 s'], 'Levantar la cabeza y tensar el cuello'],
+  'Estiramiento de pantorrilla': [['Manos en la pared, una pierna atrás', 'Talón trasero en el suelo', 'Mantén 20-30 s'], 'Despegar el talón'],
+  'Estiramiento de cuello': [['Inclina la cabeza a un lado', 'Suave, sin jalar', 'Mantén 15-20 s por lado'], 'Girar el cuello en círculos rápidos'],
+  'Respiración y relajación': [['Inhala por la nariz 4 s', 'Exhala 6 s', 'Repite 5 veces'], 'Respirar rápido'],
+  'Rotación de columna acostado': [['Boca arriba, rodillas flexionadas', 'Deja caer las rodillas a un lado', 'Hombros en el suelo'], 'Despegar los hombros'],
+  'Sentadilla profunda sostenida': [['Baja a sentadilla profunda', 'Sujétate si lo necesitas', 'Mantén 20-30 s'], 'Despegar los talones'],
+  'Sentadilla con banda': [['Pisa la banda', 'Mantén tensión arriba', 'Baja controlado'], 'Aflojar la banda arriba'],
+  'Press de pecho con banda': [['Banda por la espalda', 'Empuja al frente', 'Regresa controlado'], 'Soltar la banda de golpe'],
+  'Remo con banda': [['Brazos al frente', 'Jala al abdomen', 'Junta omóplatos'], 'Encoger los hombros'],
+  'Jalón con banda': [['Banda anclada arriba', 'Jala al pecho', 'Sube lento'], 'Jalar detrás del cuello'],
+  'Press de hombros con banda': [['Pisa la banda', 'Empuja arriba', 'Abdomen firme'], 'Arquear la espalda'],
+  'Curl de bíceps con banda': [['Pisa la banda', 'Codos quietos', 'Baja lento'], 'Mover los codos'],
+  'Caminata lateral con banda': [['Banda arriba de las rodillas', 'Media sentadilla', 'Pasos laterales'], 'Juntar las rodillas'],
+  'Puente de glúteo con banda': [['Banda arriba de las rodillas', 'Sube la cadera', 'Rodillas un poco abiertas'], 'Juntar las rodillas'],
+  'Pallof press con banda': [['Banda anclada a un lado', 'Empuja al frente', 'No dejes que el tronco gire'], 'Girar hacia la banda']
+};
+function cxCues(name) {
+  const c = CX_CUES[name];
+  if (c) return { cues: c[0], mistake: c[1] };
+  const lib = exByName(name);
+  if (lib && lib.grp) {
+    const walk = /camin|marcha|senderismo|golf/i.test(name);
+    return {
+      cues: (lib.s || []).slice(0, 3).concat(walk ? ['Ritmo en el que puedas hablar'] : ['Ritmo constante y postura relajada']).slice(0, 3),
+      mistake: walk ? 'Salir demasiado rápido y cansarte antes de terminar' : 'Empezar muy fuerte sin calentar'
+    };
+  }
+  if (lib && lib.m === 'Movilidad') return { cues: (lib.s || []).slice(0, 3), mistake: 'Hacer rebotes o forzar el estiramiento' };
+  if (lib) return { cues: (lib.s || []).slice(0, 3), mistake: 'Perder la técnica por usar demasiado peso o velocidad' };
+  return { cues: ['Haz el movimiento controlado', 'Respira constante', 'Detente si algo duele'], mistake: 'Hacerlo con prisa' };
+}
+
+/* ---------- utilidades ---------- */
+const cxByName = (n) => exByName(n);
+function cxFirst(names, cfg, used) {
+  for (const n of names) { const e = cxByName(n); if (e && cxUsable(e, cfg) && !(used && used.has(n))) return e; }
+  return null;
+}
+function cxWorkSec(e) {
+  if (e.type === 'time' || e.type === 'rounds') return positive(e.time) || 30;
+  if (e.type === 'distance') return positive(e.time) || (positive(e.dist) / 1000 * 600) || 60;
+  const m = String(e.reps || '').match(/\d+(\.\d+)?/g);
+  const reps = m ? m.map(Number).reduce((a, b) => a + b, 0) / m.length : 10;
+  return Math.max(15, Math.round(reps * 3.2));
+}
+function cxExSec(e) { const s = Math.max(1, Math.round(num(e.sets, 1))); return s * cxWorkSec(e) + Math.max(0, s - 1) * positive(e.rest); }
+function cxPhaseSec(list) { return (list || []).reduce((a, e) => a + cxExSec(e), 0); }
+function cxSessionSeconds(r) {
+  return cxPhaseSec(r.warmupItems) + cxPhaseSec(r.exercises) + cxPhaseSec(r.finisherItems) + cxPhaseSec(r.cooldownItems);
+}
+function cxSessionKcal(r) {
+  const w = num(S.profile.weight, 63);
+  let k = 0;
+  const add = (list, metOverride) => (list || []).forEach(e => {
+    const s = Math.max(1, Math.round(num(e.sets, 1)));
+    const met = metOverride || exerciseMet(e.name);
+    k += estimateKcal(met, s * cxWorkSec(e) / 60, w);
+    k += estimateKcal(Math.min(met, 2.5), Math.max(0, s - 1) * positive(e.rest) / 60, w);
+  });
+  add(r.warmupItems, 3.5); add(r.exercises); add(r.finisherItems); add(r.cooldownItems, 2.3);
+  return Math.round(k);
+}
+const cxMin = (sec) => Math.max(1, Math.round(sec / 60));
+function cxPhases(minutes) {
+  if (minutes <= 10) return { warm: 2, cool: 1 };
+  if (minutes <= 15) return { warm: 3, cool: 2 };
+  if (minutes <= 30) return { warm: 5, cool: 3 };
+  if (minutes <= 45) return { warm: 6, cool: 4 };
+  if (minutes <= 60) return { warm: 8, cool: 5 };
+  return { warm: 10, cool: 6 };
+}
+function cxItem(name, o = {}) {
+  const e = cxByName(name);
+  const type = o.type || (e && e.lt) || 'time';
+  const it = { name, type, sets: o.sets || 1, reps: o.reps || '', kg: 0, rest: o.rest ?? 0, time: o.time || 0, notes: o.notes || '' };
+  if (type === 'time' || type === 'rounds') it.timeUnit = it.time >= 60 && it.time % 60 === 0 ? 'min' : 's';
+  if (o.dist) { it.dist = o.dist; it.distUnit = 'm'; }
+  return it;
+}
+
+/* ---------- caminata y cardio: ritmo, distancia, pasos ---------- */
+const CX_PACE = {
+  'Caminar': [4.8, 110], 'Caminar en la playa': [4.3, 105], 'Caminar en arena': [3.8, 100], 'Caminar con pendiente': [4.5, 108],
+  'Caminar cargando mochila': [4.5, 108], 'Marcha nórdica': [5.5, 118], 'Caminata rápida': [6.0, 125], 'Caminadora inclinada': [5.0, 112],
+  'Trotar': [7.5, 155], 'Trotar en la playa': [7.0, 150], 'Carrera': [9.5, 165], 'Correr en la playa / arena': [8.0, 158], 'Correr en caminadora': [9.0, 162],
+  'Bicicleta de ruta': [20, 0], 'Bicicleta de montaña': [15, 0], 'Ciclismo recreativo': [16, 0], 'Bicicleta al aire libre': [16, 0], 'Bicicleta estática': [20, 0], 'Bicicleta fija (spinning)': [22, 0],
+  'Natación en alberca': [2.0, 0], 'Natación': [2.0, 0], 'Natación en el mar': [1.8, 0], 'Senderismo / hiking': [4.0, 105], 'Senderismo con mochila': [3.5, 100],
+  'Patinar (patines en línea)': [14, 0], 'Golf (caminando)': [4.5, 105]
+};
+function cxPaceInfo(name, minutes, cfg) {
+  const p = CX_PACE[name]; if (!p) return null;
+  let kmh = p[0];
+  if (cfg && cfg.intensity === 'suave') kmh *= 0.9;
+  if (cfg && cfg.intensity === 'alta' && !cxGentle(cfg)) kmh *= 1.08;
+  const km = kmh * minutes / 60;
+  const paceMin = 60 / kmh;
+  const pm = Math.floor(paceMin), ps = Math.round((paceMin - pm) * 60);
+  const steps = p[1] ? Math.round(p[1] * minutes) : 0;
+  return { kmh: r1(kmh), km: Math.round(km * 100) / 100, pace: pm + ':' + pad(ps) + ' min/km', steps };
+}
+function cxPaceText(name, minutes, cfg) {
+  const p = cxPaceInfo(name, minutes, cfg); if (!p) return '';
+  const bike = /bici|ciclis/i.test(name), swim = /nataci/i.test(name);
+  let t = 'Meta: ' + minutes + ' min';
+  if (swim) t += ' · ~' + Math.round(p.km * 1000) + ' m';
+  else t += ' · ~' + p.km + ' km';
+  if (!bike && !swim) t += ' · ritmo ~' + p.pace + ' (' + p.kmh + ' km/h)';
+  else t += ' · ~' + p.kmh + ' km/h';
+  if (p.steps) t += ' · ~' + p.steps.toLocaleString('es-MX') + ' pasos';
+  return t;
+}
+
+/* ---------- calentamiento y vuelta a la calma ---------- */
+function cxWarmup(kind, cfg, sec) {
+  const items = [];
+  const knee = cxHas(cfg, 'rodilla') || cxHas(cfg, 'tobillo');
+  let left = sec;
+  const push = (name, t, notes) => { if (t < 20 || left < 20) return; t = Math.min(t, left); items.push(cxItem(name, { time: t, notes })); left -= t; };
+  if (kind === 'caminar') {
+    push('Caminar', Math.round(sec * 0.6), 'Empieza muy suave para calentar.');
+    push('Calentamiento articular', Math.round(sec * 0.4), 'Tobillos, rodillas y cadera.');
+  } else if (kind === 'movilidad') {
+    push('Calentamiento articular', Math.round(sec * 0.5));
+    push('Gato-vaca', Math.round(sec * 0.25));
+    push('Rotación de tronco', left);
+  } else {
+    push(knee ? 'Caminata rápida' : 'Jumping jacks', Math.round(sec * 0.3), knee ? 'Marcha en tu lugar o camina subiendo poco a poco el ritmo.' : 'Ritmo suave para subir pulsaciones.');
+    push('Calentamiento articular', Math.round(sec * 0.3));
+    if (kind === 'box') {
+      const sh = cxFirst(['Sombra de boxeo'], cfg);
+      if (sh) push(sh.n, Math.round(sec * 0.25), 'Sombra suave: guardia, jab y desplazamientos.');
+      push('Rotación de tronco', left);
+    } else {
+      push('Balanceo de piernas', Math.round(sec * 0.2));
+      push('Rotación de tronco', left);
+    }
+  }
+  if (left >= 20 && items.length) { items[items.length - 1].time += left; }
+  return items;
+}
+function cxCooldown(kind, cfg, sec) {
+  const pools = {
+    box: ['Estiramiento de hombros cruzado', 'Estiramiento de pecho en puerta', 'Estiramiento de tríceps', 'Estiramiento de cuádriceps', 'Estiramiento de pantorrilla', 'Estiramiento de cuello', 'Respiración y relajación'],
+    piernas: ['Estiramiento de cuádriceps', 'Estiramiento de isquiotibiales', 'Estiramiento de glúteo (figura 4)', 'Estiramiento de cadera (zancada baja)', 'Estiramiento de pantorrilla', 'Respiración y relajación'],
+    tren: ['Estiramiento de pecho en puerta', 'Estiramiento de hombros cruzado', 'Estiramiento de tríceps', 'Postura del niño', 'Estiramiento de cuello', 'Respiración y relajación'],
+    caminar: ['Estiramiento de pantorrilla', 'Estiramiento de cuádriceps', 'Estiramiento de isquiotibiales', 'Estiramiento de cadera (zancada baja)', 'Respiración y relajación'],
+    movilidad: ['Postura del niño', 'Gato-vaca', 'Rotación de columna acostado', 'Respiración y relajación'],
+    full: ['Estiramiento de cuádriceps', 'Estiramiento de isquiotibiales', 'Estiramiento de pecho en puerta', 'Estiramiento de hombros cruzado', 'Postura del niño', 'Respiración y relajación']
+  };
+  let names = (pools[kind] || pools.full).slice();
+  if (cxHas(cfg, 'rodilla')) names = names.filter(n => n !== 'Estiramiento de cuádriceps' || true);
+  if (cxHas(cfg, 'espalda')) names = names.filter(n => n !== 'Estiramiento de isquiotibiales');
+  names = names.filter(n => { const e = cxByName(n); return e && (cxInjuryOk(e, cfg) || n === 'Respiración y relajación'); });
+  if (!names.length) names = ['Respiración y relajación'];
+  const per = 30;
+  const count = clamp(Math.round(sec / per), 2, names.length);
+  const each = Math.max(20, Math.round(sec / count / 5) * 5);
+  return names.slice(0, count).map(n => cxItem(n, { time: each, notes: /Respiración/.test(n) ? 'Respira lento y baja pulsaciones.' : 'Mantén sin rebotar, 20-30 s por lado.' }));
+}
+
+/* ---------- bloque principal: fuerza ---------- */
+const CX_PATTERNS = {
+  full: ['squat', 'push', 'pull', 'hinge', 'core', 'lunge', 'shoulder', 'core2'],
+  piernas: ['squat', 'hinge', 'lunge', 'glute', 'calf', 'squat2', 'core'],
+  pecho: ['push', 'push2', 'pull', 'shoulder', 'arms', 'core'],
+  espalda: ['pull', 'pull2', 'hinge', 'shoulder', 'arms', 'core'],
+  hombro: ['shoulder', 'shoulder2', 'pull', 'push', 'core', 'arms'],
+  brazos: ['arms', 'arms2', 'push', 'pull', 'core', 'shoulder'],
+  abdomen: ['core', 'core2', 'core3', 'core', 'core2', 'core3'],
+  calistenia: ['push', 'squat', 'pull', 'core', 'lunge', 'calis', 'core2']
+};
+const CX_CANDS = {
+  squat: ['Sentadilla goblet', 'Sentadilla con banda', 'Sentadilla libre', 'Sentadilla con barra', 'Sentadilla sumo', 'Sentadilla en pared', 'Puente de glúteo'],
+  squat2: ['Sentadilla sumo', 'Sentadilla con banda', 'Sentadilla libre', 'Sentadilla en pared'],
+  lunge: ['Zancadas', 'Zancadas con mancuernas', 'Zancadas laterales', 'Step-ups', 'Sentadilla búlgara', 'Puente de glúteo a una pierna', 'Puente de glúteo'],
+  hinge: ['Peso muerto rumano', 'Peso muerto a una pierna', 'Puente de glúteo', 'Hip thrust', 'Superman', 'Bird dog'],
+  glute: ['Puente de glúteo con banda', 'Puente de glúteo', 'Hip thrust', 'Patada de glúteo', 'Caminata lateral con banda', 'Puente de glúteo a una pierna'],
+  calf: ['Elevación de talones (peso corporal)'],
+  push: ['Press de banca con mancuernas', 'Lagartijas (flexiones)', 'Press de pecho con banda', 'Lagartijas inclinadas', 'Press inclinado con mancuernas', 'Press de banca con barra'],
+  push2: ['Aperturas con mancuernas', 'Lagartijas inclinadas', 'Press inclinado con mancuernas', 'Press de pecho con banda', 'Lagartijas (flexiones)'],
+  pull: ['Remo con mancuerna a una mano', 'Remo con banda', 'Remo invertido', 'Dominadas australianas', 'Dominadas', 'Remo con barra', 'Superman'],
+  pull2: ['Jalón con banda', 'Dominadas supinas', 'Remo con banda', 'Remo invertido', 'Superman', 'Bird dog'],
+  shoulder: ['Press de hombros con mancuernas', 'Press de hombros con banda', 'Pike push-up', 'Elevaciones laterales', 'Press militar con barra'],
+  shoulder2: ['Elevaciones laterales', 'Pájaros (deltoide posterior)', 'Elevaciones laterales con banda', 'Caminata lateral con banda', 'Elevaciones frontales'],
+  arms: ['Curl de bíceps con mancuernas', 'Curl de bíceps con banda', 'Curl martillo', 'Lagartijas cerradas', 'Fondos en banca'],
+  arms2: ['Extensión de tríceps sobre la cabeza', 'Fondos en banca', 'Lagartijas cerradas', 'Patada de tríceps', 'Curl martillo'],
+  core: ['Plancha', 'Dead bug', 'Bird dog', 'Plancha lateral'],
+  core2: ['Dead bug', 'Bird dog', 'Plancha lateral', 'Toques de talón', 'Pallof press con banda', 'Crunch abdominal'],
+  core3: ['Plancha lateral', 'Bird dog', 'Hollow hold', 'Abdominales de boxeador', 'Elevación de piernas', 'Dead bug'],
+  calis: ['Bear crawl', 'Cangrejo (crab walk)', 'Dominadas australianas', 'Bird dog']
+};
+const CX_HOLD = /^(Plancha|Plancha lateral|Hollow hold|Sentadilla en pared|Superman hold|Bear crawl|Cangrejo.*)$/;
+function cxPatternOf(name) {
+  for (const p in CX_CANDS) if (CX_CANDS[p].includes(name)) return p;
+  const e = cxByName(name); if (!e) return 'core';
+  return { 'Pecho': 'push', 'Espalda': 'pull', 'Piernas': 'squat', 'Glúteos': 'glute', 'Hombros': 'shoulder', 'Brazos': 'arms', 'Core': 'core', 'Calistenia': 'calis' }[e.m] || 'core';
+}
+function cxStrengthParams(cfg, pattern) {
+  const g = cfg.goal, gentle = cxGentle(cfg), safe = cxSafe();
+  let reps = '10-12', rest = 60, tempo = '2-0-2';
+  if (g === 'fuerza') { reps = gentle ? '8-10' : '6-8'; rest = gentle ? 90 : 120; tempo = '3-1-1'; }
+  else if (g === 'musculo') { reps = gentle ? '10-12' : '8-12'; rest = gentle ? 75 : 90; tempo = '3-0-1'; }
+  else if (g === 'bajar' || g === 'resistencia' || g === 'caminar') { reps = '12-15'; rest = g === 'bajar' ? 45 : 40; tempo = '2-0-1'; }
+  else if (g === 'box') { reps = '10-12'; rest = 45; tempo = '2-0-1'; }
+  if (/^core/.test(pattern)) { rest = Math.min(rest, 45); }
+  let sets = gentle ? 3 : cxLevel(cfg) === 'avanzado' ? 4 : 3;
+  if (safe) sets = Math.min(sets, 4);
+  return { reps, rest, tempo, sets };
+}
+function cxStrengthEx(name, pattern, cfg, focus) {
+  const p = cxStrengthParams(cfg, pattern);
+  const rpe = cxBaseRpe(cfg);
+  const base = { name, sets: p.sets, kg: 0, rest: p.rest, rpe, tempo: p.tempo, notes: '', focus: focus || 'full', pattern, block: 'principal' };
+  if (CX_HOLD.test(name)) {
+    const t = cxBeginner(cfg) ? 20 : cxSafe() ? 30 : 40;
+    return { ...base, type: 'time', reps: '', time: /Bear crawl|Cangrejo/.test(name) ? 30 : t, timeUnit: 's' };
+  }
+  const body = ['Peso corporal', 'Sin equipo', 'Barra de dominadas', 'Banda'].includes((cxByName(name) || {}).e);
+  let reps = p.reps;
+  if (/Dominadas|Fondos/.test(name) && cxBeginner(cfg)) reps = '4-6';
+  return { ...base, type: 'reps', reps, notes: body ? 'Movimiento controlado; detente si pierdes la técnica.' : 'Usa un peso cómodo y deja 2 o 3 repeticiones en reserva.' };
+}
+function cxStrengthBlock(focuses, cfg, used) {
+  const list = [];
+  const pats = [];
+  focuses.forEach(f => (CX_PATTERNS[f] || CX_PATTERNS.full).forEach(p => { if (!pats.includes(p)) pats.push(p); }));
+  const order = pats.length ? pats : CX_PATTERNS.full;
+  const maxEx = cfg.minutes <= 15 ? 3 : cfg.minutes <= 30 ? 5 : cfg.minutes <= 45 ? 6 : 7;
+  for (let i = 0; list.length < maxEx && i < order.length * 2; i++) {
+    const p = order[i % order.length];
+    const cands = CX_CANDS[p] || [];
+    const e = cxFirst(qrShuffle(cands.slice(0, 3)).concat(cands.slice(3)), cfg, used);
+    if (!e) continue;
+    used.add(e.n);
+    list.push(cxStrengthEx(e.n, p, cfg, focuses[0]));
+  }
+  return list;
+}
+
+/* ---------- bloque principal: box ---------- */
+const CX_COMBOS = [
+  ['1', 'jab'], ['1-1', 'doble jab'], ['1-2', 'jab - recto'], ['1-2-3', 'jab - recto - gancho izquierdo'],
+  ['1-2-3-2', 'jab - recto - gancho - recto'], ['1-2-5-2', 'jab - recto - uppercut - recto'],
+  ['1-2-3-6', 'jab-cross-hook-uppercut'], ['2-3-2', 'recto - gancho - recto'],
+  ['1-6-3-2', 'jab - uppercut - gancho - recto'], ['3-4-3', 'gancho izquierdo - gancho derecho - gancho izquierdo'],
+  ['1-2 + slip + 2', 'jab - recto, slip y recto'], ['1-2 + salida lateral', 'jab - recto y salida lateral']
+];
+const cxComboText = (c) => c[0] + ' (' + c[1] + ')';
+function cxRoundLen(cfg) {
+  const lv = cxLevel(cfg);
+  let t = lv === 'principiante' ? 60 : lv === 'intermedio' ? 90 : 120;
+  if (cxSafe()) t = Math.min(t, 120);
+  if (cfg.intensity === 'suave') t = Math.min(t, 90);
+  return t;
+}
+function cxBoxBlock(cfg, used, budgetSec) {
+  const list = [];
+  const gentle = cxGentle(cfg);
+  const round = cxRoundLen(cfg);
+  const rest = gentle ? 60 : 45;
+  const tech = cfg.goal === 'box';
+  const rpe = Math.min(tech ? cxBaseRpe(cfg) : cxBaseRpe(cfg) + (cfg.intensity === 'alta' ? 1 : 0), cxRpeCap(cfg));
+  const bag = cxFirst(['Costal por rounds', 'Costal (saco pesado)'], cfg);
+  const mk = (name, o) => ({ name, type: 'rounds', sets: o.sets, reps: '', kg: 0, time: o.time || round, timeUnit: 's', rest: o.rest ?? rest, rpe: o.rpe ?? rpe, notes: o.notes || '', combos: o.combos || null, focus: 'box', block: 'principal', drill: o.drill || '' });
+  // sombra técnica
+  const shadow = cxFirst(['Sombra de boxeo', 'Sombra con desplazamientos'], cfg);
+  if (shadow) { used.add(shadow.n); list.push(mk(shadow.n, { sets: 1, combos: [CX_COMBOS[0], CX_COMBOS[2]], notes: 'Sombra técnica: guardia arriba y regresa a ella después de cada golpe.', drill: 'sombra' })); }
+  // rounds de costal o sombra con combinaciones
+  const comboSets = tech ? [CX_COMBOS[2], CX_COMBOS[3], CX_COMBOS[4], CX_COMBOS[6], CX_COMBOS[5], CX_COMBOS[8]] : [CX_COMBOS[2], CX_COMBOS[3], CX_COMBOS[6], CX_COMBOS[7], CX_COMBOS[10], CX_COMBOS[11]];
+  const roundsTarget = clamp(Math.floor((budgetSec * (bag ? 0.5 : 0.4)) / (round + rest)), 2, cxSafe() ? 6 : 8);
+  const mainName = bag ? bag.n : (cxFirst(['Sombra con desplazamientos', 'Sombra de boxeo'], cfg) || { n: 'Sombra de boxeo' }).n;
+  used.add(mainName);
+  list.push(mk(mainName, { sets: roundsTarget, combos: comboSets.slice(0, Math.max(2, roundsTarget)), notes: bag ? 'Un combo principal por round. Muévete alrededor del costal y mantén la guardia.' : 'Sin costal: haz las combinaciones en sombra con desplazamientos.', drill: 'combos' }));
+  // defensa
+  const def = [];
+  ['Esquivas y slips', 'Defensa con bloqueos', 'Footwork de boxeo'].forEach(n => { const e = cxByName(n); if (e && cxUsable(e, cfg)) def.push(e.n); });
+  if (def.length) {
+    const n = tech ? Math.min(2, def.length) : 1;
+    for (let i = 0; i < n; i++) { used.add(def[i]); list.push(mk(def[i], { sets: tech ? 2 : 1, time: Math.min(round, 90), combos: i === 0 ? [['slip + 2', 'slip y contragolpe recto'], ['bloqueo + 1-2', 'bloqueo y 1-2']] : null, notes: 'Defensa: mueve la cabeza o bloquea y responde con un contragolpe. Solo técnica, nunca sparring.', drill: 'defensa' })); }
+  }
+  // técnica de golpe
+  if (tech || cfg.minutes >= 45) {
+    const up = cxFirst(['Uppercut', 'Jab-recto (1-2)', 'Golpes al aire con mancuernas ligeras'], cfg, used);
+    if (up) { used.add(up.n); list.push(mk(up.n, { sets: 2, time: Math.min(round, 90), notes: 'Repite despacio cuidando la técnica y luego a velocidad normal.', drill: 'tecnica' })); }
+  }
+  return list;
+}
+
+/* ---------- bloque principal: caminar / cardio / aire libre ---------- */
+function cxWalkChoice(cfg) {
+  const beach = cxFirst(['Caminar en la playa'], cfg);
+  if (cfg.walkPlace === 'playa' && beach) return beach.n;
+  if (cfg.walkPlace === 'arena') { const a = cxFirst(['Caminar en arena'], cfg); if (a) return a.n; }
+  if (cfg.walkPlace === 'inclinada') { const a = cxFirst(['Caminar con pendiente', 'Caminadora inclinada'], cfg); if (a) return a.n; }
+  if (cfg.walkPlace === 'senderismo') { const a = cxFirst(['Senderismo / hiking'], cfg); if (a) return a.n; }
+  return 'Caminar';
+}
+function cxWalkBlock(cfg, budgetSec, used, opts = {}) {
+  const list = [];
+  const gentle = cxGentle(cfg);
+  const name = opts.name || cxWalkChoice(cfg);
+  used.add(name);
+  let mins = Math.max(5, Math.round(budgetSec / 60));
+  if (opts.minutes) mins = opts.minutes;
+  const intervals = !opts.continuous && (cfg.goal === 'bajar' || cfg.goal === 'resistencia' || cfg.intensity === 'alta' || cfg.walkStyle === 'intervalos') && cfg.walkStyle !== 'continuo' && mins >= 12;
+  if (intervals) {
+    // intervalos caminar rápido / caminar suave (o caminar-trotar si no es principiante y sin lesión de rodilla)
+    const jogOk = !gentle && !cxHas(cfg, 'rodilla') && !cxHas(cfg, 'tobillo') && cfg.intensity !== 'suave';
+    const fast = jogOk ? (cxFirst(['Trotar'], cfg) ? 'Trotar' : 'Caminata rápida') : 'Caminata rápida';
+    const rounds = clamp(Math.round(mins / (cxGentle(cfg) ? 6 : 4)), 3, cxSafe() ? 6 : 10);
+    const fastSec = jogOk ? 60 : 120, slowSec = jogOk ? 120 : 60;
+    list.push({ name: fast, type: 'time', sets: rounds, reps: '', kg: 0, time: fastSec, timeUnit: fastSec >= 60 ? 'min' : 's', rest: slowSec, rpe: Math.min(cxBaseRpe(cfg) + 1, cxRpeCap(cfg)), notes: 'Intervalos: ' + fmtDur(fastSec) + ' ' + (jogOk ? 'trotando' : 'caminando rápido') + ' + ' + fmtDur(slowSec) + ' caminando suave (el descanso). ' + cxPaceText(fast, Math.round(rounds * fastSec / 60), cfg), focus: 'caminar', block: 'principal', interval: true });
+    const done = rounds * (fastSec + slowSec) - slowSec;
+    const remain = Math.round(mins * 60 - done);
+    if (remain >= 180) list.push({ name, type: 'time', sets: 1, reps: '', kg: 0, time: remain, timeUnit: 'min', rest: 0, rpe: Math.max(4, cxBaseRpe(cfg) - 1), notes: 'Caminata continua a ritmo cómodo. ' + cxPaceText(name, Math.round(remain / 60), cfg), focus: 'caminar', block: 'principal' });
+  } else {
+    const sec = mins * 60;
+    list.push({ name, type: 'time', sets: 1, reps: '', kg: 0, time: sec, timeUnit: 'min', rest: 0, rpe: cxBaseRpe(cfg), notes: 'Caminata continua. ' + cxPaceText(name, mins, cfg) + '. Ritmo en el que puedas hablar.', focus: 'caminar', block: 'principal' });
+  }
+  return list;
+}
+const CX_CARDIO_PREF = ['Caminata rápida', 'Caminar', 'Bicicleta al aire libre', 'Bicicleta de ruta', 'Ciclismo recreativo', 'Senderismo / hiking', 'Natación en alberca', 'Saltar la cuerda', 'Trotar', 'Saltar la cuerda (ritmo lento)', 'Baile', 'Caminar en la playa', 'Marcha nórdica', 'Bicicleta estática'];
+const CX_SPORT_PREF = ['Fútbol casual / cascarita', 'Básquetbol', 'Fútbol', 'Voleibol de playa', 'Pádel', 'Tenis', 'Baile', 'Voleibol', 'Bádminton', 'Tenis de mesa', 'Frisbee', 'Yoga'];
+function cxCardioBlock(cfg, budgetSec, used, focuses) {
+  const list = [];
+  const gentle = cxGentle(cfg);
+  const pool = EXERCISES.filter(e => e.grp && cxUsable(e, cfg) && !used.has(e.n) && !/Box \(rounds|Kickboxing|Muay/.test(e.n));
+  const wantSports = focuses.includes('deportes') && !focuses.includes('aire') && !focuses.includes('airelibre') && !focuses.includes('cardio');
+  let prefs = wantSports ? CX_SPORT_PREF : CX_CARDIO_PREF;
+  if (focuses.includes('deportes') && focuses.length > 1) prefs = CX_CARDIO_PREF.concat(CX_SPORT_PREF);
+  if ((cfg.equip || []).includes('alberca')) prefs = ['Natación en alberca'].concat(prefs);
+  if ((cfg.equip || []).includes('bici')) prefs = ['Bicicleta al aire libre'].concat(prefs);
+  if (cfg.goal === 'bajar' || cfg.goal === 'caminar') prefs = ['Caminata rápida', 'Caminar', 'Caminar con pendiente'].concat(prefs);
+  const ordered = prefs.map(n => pool.find(e => e.n === n)).filter(Boolean).concat(qrShuffle(pool.filter(e => !prefs.includes(e.n))));
+  const mins = Math.max(6, Math.round(budgetSec / 60));
+  const hiit = focuses.includes('hiit');
+  if (hiit) {
+    const hi = ['Jumping jacks', 'Rodillas arriba', 'Talones al glúteo', 'Escaladores', 'Mountain climbers', 'Saltos de tijera laterales', 'Skipping', 'Burpee de boxeador', 'Sentadilla libre', 'Plancha con toque de hombro', 'Bear crawl'].map(n => cxByName(n)).filter(e => e && cxUsable(e, cfg) && !used.has(e.n));
+    const n = Math.min(hi.length, cfg.minutes <= 20 ? 3 : 5);
+    for (let i = 0; i < n; i++) {
+      used.add(hi[i].n);
+      list.push({ name: hi[i].n, type: CX_HOLD.test(hi[i].n) ? 'time' : 'time', sets: gentle ? 3 : 4, reps: '', kg: 0, time: gentle ? 30 : 40, timeUnit: 's', rest: gentle ? 30 : 20, rpe: cxBaseRpe(cfg), notes: 'Intervalo controlado, sin llegar al agotamiento.', focus: 'hiit', block: 'principal' });
+    }
+    if (list.length) return list;
+  }
+  const picks = ordered.slice(0, mins >= 30 && ordered.length > 1 ? 2 : 1);
+  picks.forEach((e, i) => {
+    used.add(e.n);
+    const m = picks.length === 2 ? Math.round(mins * (i === 0 ? 0.6 : 0.4)) : mins;
+    const sport = e.grp === 'deporte';
+    list.push({ name: e.n, type: 'time', sets: 1, reps: '', kg: 0, time: Math.max(5, m) * 60, timeUnit: 'min', rest: 0, rpe: cxBaseRpe(cfg), notes: (sport ? 'Juega a ritmo moderado, diviértete y toma agua. ' : 'Ritmo moderado: debes poder hablar. ') + cxPaceText(e.n, Math.max(5, m), cfg), focus: sport ? 'deportes' : 'aire', block: 'principal' });
+  });
+  return list;
+}
+
+/* ---------- finalizador ---------- */
+function cxFinisher(kind, cfg, sec, used) {
+  if (sec < 120) return [];
+  const gentle = cxGentle(cfg);
+  if (kind === 'box' || kind === 'fuerza' || kind === 'full') {
+    const rope = cxFirst(['Saltar la cuerda'], cfg, used);
+    if (rope && kind === 'box' && sec >= 180) {
+      used.add(rope.n);
+      const rounds = clamp(Math.floor(sec / (60 + 30)), 2, cxSafe() ? 4 : 5);
+      return [{ name: rope.n, type: 'rounds', sets: rounds, reps: '', kg: 0, time: 60, timeUnit: 'min', rest: 30, rpe: cxBaseRpe(cfg), notes: 'Finalizador: saltos suaves y constantes.', focus: 'box', block: 'final' }];
+    }
+    const walk = kind !== 'box' && (cfg.goal === 'bajar' || cfg.goal === 'caminar' || cfg.goal === 'resistencia');
+    if (walk) {
+      const w = cxWalkChoice(cfg);
+      const m = Math.max(3, Math.round(sec / 60));
+      return [{ name: w, type: 'time', sets: 1, reps: '', kg: 0, time: m * 60, timeUnit: 'min', rest: 0, rpe: Math.max(4, cxBaseRpe(cfg) - 1), notes: 'Finalizador de caminata. ' + cxPaceText(w, m, cfg), focus: 'caminar', block: 'final' }];
+    }
+    const core = ['Plancha', 'Dead bug', 'Abdominales de boxeador', 'Bird dog', 'Plancha lateral'].map(n => cxByName(n)).filter(e => e && cxUsable(e, cfg) && !used.has(e.n));
+    if (!core.length) return [];
+    const rounds = clamp(Math.floor(sec / 75), 2, gentle ? 3 : 4);
+    return core.slice(0, Math.min(2, core.length)).map(e => { used.add(e.n); const hold = CX_HOLD.test(e.n); return { name: e.n, type: hold ? 'time' : 'reps', sets: rounds, reps: hold ? '' : '12', kg: 0, time: hold ? (gentle ? 20 : 30) : 0, timeUnit: 's', rest: 30, rpe: cxBaseRpe(cfg), notes: 'Finalizador de core, circuito controlado.', focus: 'abdomen', block: 'final' }; });
+  }
+  if (kind === 'caminar') {
+    const core = ['Puente de glúteo', 'Bird dog', 'Sentadilla libre', 'Elevación de talones (peso corporal)', 'Dead bug'].map(n => cxByName(n)).filter(e => e && cxUsable(e, cfg));
+    if (!core.length) return [];
+    return core.slice(0, 2).map(e => ({ name: e.n, type: 'reps', sets: 2, reps: '12', kg: 0, rest: 30, rpe: Math.max(4, cxBaseRpe(cfg) - 1), notes: 'Movilidad y fuerza suave después de caminar.', focus: 'full', block: 'final' }));
+  }
+  return [];
+}
+
+/* ---------- movilidad (objetivo movilidad) ---------- */
+function cxMobilityBlock(cfg, budgetSec, used) {
+  const names = ['Gato-vaca', 'Rotación de tronco', 'Balanceo de piernas', 'Sentadilla profunda sostenida', 'Estiramiento de cadera (zancada baja)', 'Postura del niño', 'Cobra', 'Rotación de columna acostado', 'Estiramiento de isquiotibiales', 'Estiramiento de pecho en puerta', 'Estiramiento de glúteo (figura 4)'];
+  const ok = names.map(n => cxByName(n)).filter(e => e && cxInjuryOk(e, cfg) && !(cxHas(cfg, 'rodilla') && /Sentadilla profunda/.test(e.n)));
+  const each = 45;
+  const count = clamp(Math.floor(budgetSec / (each * 2)), 3, ok.length);
+  return ok.slice(0, count).map(e => { used.add(e.n); return { name: e.n, type: 'time', sets: 2, reps: '', kg: 0, time: each, timeUnit: 's', rest: 10, rpe: 4, notes: 'Movimiento lento, sin dolor.', focus: 'movilidad', block: 'principal' }; });
+}
+
+/* ---------- ajuste al tiempo ---------- */
+function cxFitMain(list, budget, cfg) {
+  if (!list.length) return list;
+  const total = () => cxPhaseSec(list);
+  const maxSets = cxSafe() ? 4 : cxLevel(cfg) === 'avanzado' ? 5 : 4;
+  let guard = 0;
+  while (total() > budget + 60 && guard++ < 200) {
+    const multi = list.filter(e => e.sets > 1 && !e.interval);
+    if (multi.length) { multi.sort((a, b) => b.sets - a.sets); multi[0].sets--; continue; }
+    const timed = list.filter(e => (e.type === 'time' || e.type === 'distance') && e.time > 300 && e.sets === 1);
+    if (timed.length) { timed.sort((a, b) => b.time - a.time); timed[0].time -= 60; continue; }
+    const removable = list.filter(e => list.filter(x => x.focus === e.focus).length > 1 || list.length > 3);
+    if (removable.length && list.length > 2) { list.splice(list.indexOf(removable[removable.length - 1]), 1); continue; }
+    const roundsShort = list.filter(e => e.type === 'rounds' && e.time > 45);
+    if (roundsShort.length) { roundsShort[roundsShort.length - 1].time -= 15; continue; }
+    break;
+  }
+  guard = 0;
+  while (budget - total() >= 60 && guard++ < 200) {
+    const grow = list.filter(e => e.sets < (e.type === 'rounds' ? (cxSafe() ? 6 : 8) : maxSets) && !e.interval && e.sets >= 1 && !(e.type === 'time' && e.time >= 300));
+    if (grow.length) { grow.sort((a, b) => a.sets - b.sets); const e = grow[0]; if (cxExSec({ ...e, sets: e.sets + 1 }) - cxExSec(e) <= budget - total() + 30) { e.sets++; continue; } }
+    const timed = list.filter(e => (e.type === 'time') && e.sets === 1 && e.time >= 180 && e.time < 60 * 60);
+    if (timed.length) { const e = timed[0]; e.time += Math.min(300, Math.max(60, budget - total())); if (e.time > 60 * 60) e.time = 3600; continue; }
+    const rnd = list.filter(e => e.type === 'rounds' && e.time < cxRoundLen(cfg) && e.drill === 'combos');
+    if (rnd.length && rnd[0].sets * 15 <= budget - total()) { rnd[0].time += 15; continue; }
+    break;
+  }
+  return list;
+}
+
+/* ---------- tipo de sesión ---------- */
+const CX_STRENGTH_F = ['pecho', 'espalda', 'piernas', 'brazos', 'hombro', 'abdomen', 'full', 'calistenia'];
+function cxKind(cfg) {
+  const f = cfg.focus || [];
+  const hasBox = f.includes('box'), hasWalk = f.includes('caminar') || cfg.goal === 'caminar';
+  const hasCardio = f.some(x => ['cardio', 'aire', 'airelibre', 'deportes', 'hiit'].includes(x));
+  const hasStr = f.some(x => CX_STRENGTH_F.includes(x));
+  if (cfg.goal === 'movilidad' && !hasBox) return 'movilidad';
+  if (hasBox && (hasWalk || hasCardio || hasStr)) return 'mixto-box';
+  if (hasBox) return 'box';
+  if (hasWalk && (hasStr || hasCardio)) return 'mixto-caminar';
+  if (hasWalk) return 'caminar';
+  if (hasStr && hasCardio) return 'mixto-caminar';
+  if (hasCardio) return 'cardio';
+  return 'fuerza';
+}
+function cxKindLabel(kind, cfg) {
+  const f = (cfg.focus || []).map(x => plain(lbl(CX_FOCUS, x)));
+  if (kind === 'box') return 'Box';
+  if (kind === 'caminar') return 'Caminata';
+  if (kind === 'cardio') return f.join(' + ') || 'Cardio';
+  if (kind === 'movilidad') return 'Movilidad';
+  return f.join(' + ') || 'Full body';
+}
+
+/* ---------- generador local ---------- */
+function cxLocal(cfg, opts = {}) {
+  cfg = cxNormCfg(cfg);
+  const kind = cxKind(cfg);
+  const ph = cxPhases(cfg.minutes);
+  const total = cfg.minutes * 60;
+  const warmSec = ph.warm * 60, coolSec = ph.cool * 60;
+  const used = new Set();
+  const warmKind = kind === 'box' || kind === 'mixto-box' ? 'box' : kind === 'caminar' ? 'caminar' : kind === 'movilidad' ? 'movilidad' : 'full';
+  const coolKind = kind === 'box' || kind === 'mixto-box' ? 'box' : kind === 'caminar' || kind === 'cardio' ? 'caminar' : kind === 'movilidad' ? 'movilidad' : (cfg.focus || []).some(f => ['piernas'].includes(f)) ? 'piernas' : (cfg.focus || []).some(f => ['pecho', 'espalda', 'hombro', 'brazos'].includes(f)) ? 'tren' : 'full';
+  const warmupItems = cxWarmup(warmKind, cfg, warmSec);
+  const cooldownItems = cxCooldown(coolKind, cfg, coolSec);
+  let mainBudget = total - cxPhaseSec(warmupItems) - cxPhaseSec(cooldownItems);
+  const wantFinisher = cfg.minutes >= 25 && kind !== 'movilidad' && cfg.finisher !== false;
+  let finBudget = 0;
+  if (wantFinisher) { finBudget = Math.min(kind === 'caminar' ? 4 * 60 : 6 * 60, Math.round(mainBudget * 0.18)); mainBudget -= finBudget; }
+  let main = [];
+  const f = cfg.focus || [];
+  if (kind === 'box') main = cxBoxBlock(cfg, used, mainBudget);
+  else if (kind === 'mixto-box') {
+    const boxPart = cxBoxBlock(cfg, used, Math.round(mainBudget * 0.6));
+    main = boxPart;
+    const rest = mainBudget - cxPhaseSec(boxPart);
+    const strF = f.filter(x => CX_STRENGTH_F.includes(x));
+    if (strF.length && rest > 240) main = main.concat(cxStrengthBlock(strF, cfg, used).slice(0, 3));
+    const rest2 = mainBudget - cxPhaseSec(main);
+    if ((f.includes('caminar') || cfg.goal === 'caminar') && rest2 > 240) main = main.concat(cxWalkBlock(cfg, rest2, used, { continuous: true }));
+    else if (f.some(x => ['cardio', 'aire', 'airelibre', 'deportes'].includes(x)) && rest2 > 240) main = main.concat(cxCardioBlock(cfg, rest2, used, f));
+  }
+  else if (kind === 'caminar') main = cxWalkBlock(cfg, mainBudget, used);
+  else if (kind === 'cardio') main = cxCardioBlock(cfg, mainBudget, used, f);
+  else if (kind === 'movilidad') main = cxMobilityBlock(cfg, mainBudget, used);
+  else if (kind === 'mixto-caminar') {
+    const strF = f.filter(x => CX_STRENGTH_F.includes(x));
+    const str = cxStrengthBlock(strF.length ? strF : ['full'], cfg, used);
+    main = str;
+    const rest = mainBudget - cxPhaseSec(str);
+    if (rest > 240) {
+      if (f.includes('caminar') || cfg.goal === 'caminar' || !f.some(x => ['cardio', 'aire', 'airelibre', 'deportes', 'hiit'].includes(x))) main = main.concat(cxWalkBlock(cfg, rest, used, { continuous: cfg.goal !== 'bajar' }));
+      else main = main.concat(cxCardioBlock(cfg, rest, used, f));
+    }
+  } else {
+    const strF = f.filter(x => CX_STRENGTH_F.includes(x));
+    main = cxStrengthBlock(strF.length ? strF : ['full'], cfg, used);
+    if ((cfg.goal === 'bajar' || cfg.goal === 'caminar') && cfg.minutes >= 30 && !wantFinisher) { /* caminata va en finalizador */ }
+  }
+  main = cxFitMain(main, mainBudget, cfg);
+  let finisherItems = [];
+  if (wantFinisher) {
+    const left = total - cxPhaseSec(warmupItems) - cxPhaseSec(cooldownItems) - cxPhaseSec(main);
+    const fb = Math.max(finBudget, Math.min(left, 8 * 60));
+    const fk = kind === 'box' || kind === 'mixto-box' ? 'box' : kind === 'caminar' || kind === 'cardio' ? 'caminar' : 'fuerza';
+    if (fb >= 120) finisherItems = cxFinisher(fk, cfg, fb, used);
+    // fuerza para bajar grasa: finalizador de caminata
+    if ((kind === 'fuerza' || kind === 'mixto-caminar') && (cfg.goal === 'bajar' || cfg.goal === 'caminar') && fb >= 180) {
+      const w = cxWalkChoice(cfg);
+      if (!finisherItems.some(e => e.name === w) && !main.some(e => e.name === w)) {
+        const m = Math.max(3, Math.round(fb / 60));
+        finisherItems = [{ name: w, type: 'time', sets: 1, reps: '', kg: 0, time: m * 60, timeUnit: 'min', rest: 0, rpe: Math.max(4, cxBaseRpe(cfg) - 1), notes: 'Finalizador de caminata para sumar gasto sin impacto. ' + cxPaceText(w, m, cfg), focus: 'caminar', block: 'final' }];
+      }
+    }
+  }
+  // Completa el tiempo si faltan ejercicios (p. ej. por lesiones o poco equipo) con caminata, cardio suave o movilidad segura.
+  {
+    const sum = () => cxPhaseSec(warmupItems) + cxPhaseSec(main) + cxPhaseSec(finisherItems) + cxPhaseSec(cooldownItems);
+    let guard = 0;
+    while (total - sum() > 5 * 60 && guard++ < 6) {
+      const gap = total - sum();
+      const usedNow = new Set(main.concat(finisherItems).map(e => e.name));
+      const walkName = ['Caminar', 'Caminata rápida', 'Marcha nórdica', 'Caminar con pendiente'].find(n => { const e = cxByName(n); return e && cxInjuryOk(e, cfg) && !usedNow.has(n); });
+      if (walkName && kind !== 'movilidad') {
+        const m = Math.max(5, Math.round(gap / 60));
+        const tgt = finisherItems.length ? finisherItems : main;
+        tgt.push({ name: walkName, type: 'time', sets: 1, reps: '', kg: 0, time: m * 60, timeUnit: 'min', rest: 0, rpe: Math.max(4, cxBaseRpe(cfg) - 1), notes: (finisherItems.length ? 'Finalizador de caminata. ' : 'Caminata. ') + cxPaceText(walkName, m, cfg), focus: 'caminar', block: finisherItems.length ? 'final' : 'principal' });
+        continue;
+      }
+      const mob = ['Gato-vaca', 'Rotación de tronco', 'Estiramiento de cadera (zancada baja)', 'Postura del niño', 'Bird dog', 'Puente de glúteo', 'Dead bug', 'Estiramiento de hombros cruzado', 'Respiración y relajación'].map(n => cxByName(n)).filter(e => e && cxInjuryOk(e, cfg) && !usedNow.has(e.n));
+      if (!mob.length) break;
+      let left = gap;
+      for (const e of mob) { if (left < 60) break; const t = Math.min(left, 120); main.push({ name: e.n, type: 'time', sets: 2, reps: '', kg: 0, time: Math.round(t / 2 / 5) * 5, timeUnit: 's', rest: 10, rpe: 4, notes: 'Movilidad suave para completar la sesión.', focus: 'movilidad', block: 'principal' }); left -= t; }
+    }
+  }
+  const r = cxAssemble(cfg, { kind, warmupItems, exercises: main, finisherItems, cooldownItems }, 'local');
+  if (opts.scale) cxScaleSession(r, opts.scale, cfg);
+  return r;
+}
+
+function cxAssemble(cfg, parts, source) {
+  const kind = parts.kind;
+  const r = {
+    id: uid(), quick: true, cx: 1, source, kind, cfg: copyData(cfg), targetMin: cfg.minutes,
+    name: '', tag: source === 'ai' ? 'Rutina con IA' : 'Rutina automática',
+    warmupItems: parts.warmupItems || [], exercises: parts.exercises || [], finisherItems: parts.finisherItems || [], cooldownItems: parts.cooldownItems || []
+  };
+  r.name = cxKindLabel(kind, cfg) + ' · ' + cfg.minutes + ' min';
+  cxRefresh(r);
+  return r;
+}
+function cxPhaseText(list) {
+  return (list || []).map(e => e.name + ' ' + (e.sets > 1 ? e.sets + ' × ' : '') + fmtDur(e.time)).join(' · ');
+}
+function cxRefresh(r) {
+  (r.exercises || []).concat(r.finisherItems || []).forEach(e => { if ((e.type === 'time' || e.type === 'rounds') && e.time) e.timeUnit = e.time >= 60 && e.time % 60 === 0 ? 'min' : 's'; });
+  r.warmupMin = cxMin(cxPhaseSec(r.warmupItems));
+  r.cooldownMin = cxMin(cxPhaseSec(r.cooldownItems));
+  r.warmup = cxPhaseText(r.warmupItems);
+  r.cooldown = cxPhaseText(r.cooldownItems);
+  r.estMin = cxMin(cxSessionSeconds(r));
+  r.estKcal = cxSessionKcal(r);
+  const bag = (r.exercises || []).filter(e => e.type === 'rounds' && /costal|sombra|manoplas|esquivas|defensa|footwork|uppercut|jab|gancho/i.test(e.name));
+  if (bag.length) {
+    const rounds = bag.reduce((a, e) => a + Math.round(num(e.sets, 1)), 0);
+    const work = Math.round(bag.reduce((a, e) => a + num(e.time), 0) / bag.length);
+    const rest = Math.round(bag.reduce((a, e) => a + num(e.rest), 0) / bag.length) || 60;
+    r.boxing = { rounds: clamp(rounds, 1, 20), work: clamp(work, 30, 300), rest: clamp(rest, 15, 180), combos: bag.flatMap(e => e.combos || []).map(c => Array.isArray(c) ? c : [String(c), '']).filter((c, i, a) => a.findIndex(x => x[0] === c[0]) === i) };
+  } else delete r.boxing;
+  return r;
+}
+function cxScaleSession(r, k, cfg) {
+  if (!k || k === 1) return r;
+  const all = (r.exercises || []).concat(r.finisherItems || []);
+  all.forEach(e => {
+    if (k < 1) {
+      if (e.sets > 1) e.sets = Math.max(1, Math.round(e.sets * k));
+      else if (e.time) e.time = Math.max(30, Math.round(e.time * k / 15) * 15);
+      e.rpe = Math.max(4, (num(e.rpe) || 6) - 1);
+    } else {
+      if (e.sets > 1 && e.sets < (cxSafe() ? 4 : 5) && e.type !== 'rounds') e.sets += 1;
+      else if (e.type === 'rounds' && e.sets < (cxSafe() ? 6 : 8)) e.sets += 1;
+      else if (e.time && e.sets === 1) e.time = Math.round(e.time * Math.min(k, 1.25) / 15) * 15;
+      if (cfg && cfg.intensity !== 'suave') e.rpe = Math.min(cxRpeCap(cfg), (num(e.rpe) || 6) + (k >= 1.15 ? 1 : 0));
+    }
+  });
+  if (k > 1 && r.kind === 'fuerza') all.forEach(e => { if (e.type === 'reps' && /^\d+$/.test(String(e.reps))) e.reps = String(Math.min(20, num(e.reps) + 1)); });
+  return cxRefresh(r);
+}
+
+/* ---------- configuración ---------- */
+function cxNormCfg(c) {
+  const cfg = { ...(c || {}) };
+  cfg.minutes = clamp(Math.round(num(cfg.minutes, 30)) || 30, 5, 120);
+  cfg.focus = Array.isArray(cfg.focus) ? cfg.focus.filter(f => CX_FOCUS.some(x => x[0] === f)) : [];
+  if (!cfg.focus.length) cfg.focus = ['full'];
+  cfg.equip = Array.isArray(cfg.equip) ? cfg.equip.flatMap(k => k === 'gym' ? ['mancuernas', 'barra', 'banca'] : [k]).filter(k => CX_EQUIP.some(x => x[0] === k)) : [];
+  cfg.level = ['principiante', 'intermedio', 'avanzado'].includes(cfg.level) ? cfg.level : (S.profile.level || 'principiante');
+  const g = S.goal.type === 'bajar' ? 'bajar' : S.goal.type === 'musculo' ? 'musculo' : 'resistencia';
+  cfg.goal = CX_GOALS.some(x => x[0] === cfg.goal) ? cfg.goal : g;
+  cfg.intensity = ['suave', 'moderada', 'alta'].includes(cfg.intensity) ? cfg.intensity : 'moderada';
+  cfg.injuries = Array.isArray(cfg.injuries) ? cfg.injuries.filter(k => CX_INJ.some(x => x[0] === k)) : [];
+  cfg.days = clamp(Math.round(num(cfg.days, 4)) || 4, 1, 6);
+  cfg.weekdays = Array.isArray(cfg.weekdays) && cfg.weekdays.length ? cfg.weekdays.filter(d => d >= 0 && d <= 6) : CX_DEFAULT_DAYS[cfg.days].slice();
+  cfg.days = cfg.weekdays.length;
+  cfg.weeks = cfg.weeks === 8 ? 8 : 4;
+  cfg.mode = ['sesion', 'plan'].includes(cfg.mode) ? cfg.mode : 'sesion';
+  return cfg;
+}
+
+/* ---------- IA: mismas opciones y mismo formato ---------- */
+async function cxGenerate(cfg, opts = {}) {
+  cfg = cxNormCfg(cfg);
+  if (!getKey() || !isOnline()) {
+    const r = cxLocal(cfg, opts);
+    r.fallback = isOnline() ? 'Sin clave de IA: se creó con el generador sin conexión.' : 'Sin conexión: se creó con el generador sin conexión.';
+    return r;
+  }
+  try {
+    const allowed = EXERCISES.filter(e => cxUsable(e, cfg) || e.m === 'Movilidad').map(e => e.n + ' | ' + e.m + ' | ' + e.e);
+    const system = SAFETY_SYS + ' Eres entrenador. Crea UNA sesión en español de México con esta estructura: calentamiento, bloque principal, finalizador opcional y vuelta a la calma con estiramientos. Usa solo nombres exactos de la lista permitida. Respeta equipo, lesiones, nivel e intensidad. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7, descansos suficientes, nada extremo. ' +
+      'Responde SOLO JSON: {"nombre":"...","calentamiento":[{"nombre":"...","segundos":60}],"ejercicios":[{"nombre":"...","tipo":"reps|time|rounds","series":3,"reps":"10-12","segundos":0,"descanso":60,"rpe":6,"tempo":"2-0-2","notas":"...","combos":["1-2"]}],"finalizador":[{"nombre":"...","tipo":"time","series":2,"segundos":60,"descanso":30}],"vueltaALaCalma":[{"nombre":"...","segundos":30}]}';
+    const user = JSON.stringify({
+      minutosTotales: cfg.minutes, queEntrenar: cfg.focus, equipo: cfg.equip.length ? cfg.equip : ['peso corporal'], nivel: cxLevel(cfg), objetivo: lbl(CX_GOALS, cfg.goal),
+      intensidad: cfg.intensity, lesionesOZonasAEvitar: cfg.injuries, diasPorSemana: cfg.days, edad: num(S.profile.age) || 'desconocida', ejerciciosPermitidos: allowed
+    });
+    let timer;
+    const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), 35000); });
+    let txt;
+    try { txt = await Promise.race([aiChat([{ role: 'system', content: system }, { role: 'user', content: user }], { json: true, temperature: 0.5 }), timeout]); }
+    finally { clearTimeout(timer); }
+    const data = parseJSON(txt);
+    const r = cxFromAI(data, cfg);
+    if (opts.scale) cxScaleSession(r, opts.scale, cfg);
+    return r;
+  } catch (e) {
+    const r = cxLocal(cfg, opts);
+    r.fallback = 'La IA no estuvo disponible (sin saldo, sin conexión o respuesta inválida). Se creó con el generador sin conexión.';
+    return r;
+  }
+}
+function cxFromAI(data, cfg) {
+  const base = cxLocal(cfg);
+  const safe = cxSafe();
+  const conv = (x, block) => {
+    if (!x || typeof x !== 'object') return null;
+    const e = exByName(String(x.nombre || '').trim());
+    if (!e) return null;
+    if (e.m !== 'Movilidad' && !cxUsable(e, cfg)) return null;
+    if (e.m === 'Movilidad' && !cxInjuryOk(e, cfg)) return null;
+    const type = ['reps', 'time', 'rounds', 'distance'].includes(x.tipo) ? x.tipo : (e.m === 'Boxeo' ? 'rounds' : e.grp ? 'time' : CX_HOLD.test(e.n) ? 'time' : 'reps');
+    const out = { name: e.n, type, sets: clamp(Math.round(num(x.series, 2)) || 1, 1, safe ? 4 : 6), reps: '', kg: 0, rest: clamp(Math.round(num(x.descanso, 45)), safe ? 30 : 15, 150), rpe: clamp(Math.round(num(x.rpe, cxBaseRpe(cfg))) || 6, 3, cxRpeCap(cfg)), notes: typeof x.notas === 'string' ? x.notas.trim().slice(0, 220) : '', focus: e.m === 'Boxeo' ? 'box' : e.grp ? 'aire' : 'full', block };
+    if (typeof x.tempo === 'string' && /^[\dx](-[\dx]){1,3}$/i.test(x.tempo.trim())) out.tempo = x.tempo.trim();
+    if (type === 'reps') {
+      const reps = String(x.reps ?? '10-12').trim();
+      out.reps = /^\d{1,2}(\s*-\s*\d{1,2})?$/.test(reps) && reps.split('-').map(Number).every(v => v >= 3 && v <= 20) ? reps : '10-12';
+      if (!out.tempo) out.tempo = '2-0-2';
+    } else {
+      const lim = e.m === 'Boxeo' ? [30, safe ? 120 : 180] : e.grp ? [60, 3600] : [15, safe ? 45 : 60];
+      out.time = clamp(Math.round(num(x.segundos, 60)) || 60, lim[0], lim[1]);
+      if (type === 'rounds') out.sets = Math.min(out.sets, safe ? 6 : 8);
+    }
+    if (Array.isArray(x.combos) && x.combos.length) out.combos = x.combos.slice(0, 8).map(c => { const k = CX_COMBOS.find(q => q[0] === String(c).trim()); return k ? k : [String(c).slice(0, 30), comboWords(String(c).slice(0, 30))]; });
+    if (e.grp && type === 'time') out.notes = (out.notes ? out.notes + ' ' : '') + cxPaceText(e.n, Math.round(out.time * out.sets / 60), cfg);
+    return out;
+  };
+  const phase = (arr, fallback) => {
+    if (!Array.isArray(arr)) return fallback;
+    const out = arr.map(x => { const e = exByName(String((x && x.nombre) || '').trim()); if (!e || !cxInjuryOk(e, cfg)) return null; return cxItem(e.n, { time: clamp(Math.round(num(x.segundos, 40)) || 40, 15, 900) }); }).filter(Boolean);
+    return out.length ? out : fallback;
+  };
+  const main = (Array.isArray(data.ejercicios) ? data.ejercicios : []).slice(0, 12).map(x => conv(x, 'principal')).filter(Boolean);
+  const seen = new Set(); const uniq = main.filter(e => !seen.has(e.name) && seen.add(e.name));
+  if (!uniq.length) throw new Error('badjson');
+  // Si la IA omitió una parte pedida (p. ej. caminata), se completa con el generador local.
+  const wantsWalk = (cfg.focus || []).includes('caminar') || cfg.goal === 'caminar';
+  const isWalk = (e) => /camin|senderismo|marcha/i.test(e.name);
+  const fin = (Array.isArray(data.finalizador) ? data.finalizador : []).slice(0, 3).map(x => conv(x, 'final')).filter(Boolean);
+  if (wantsWalk && !uniq.some(isWalk) && !fin.some(isWalk)) {
+    const lw = base.exercises.concat(base.finisherItems).filter(isWalk);
+    if (lw.length) fin.push(...lw.map(e => ({ ...e, block: 'final' })));
+  }
+  if ((cfg.focus || []).includes('box') && !uniq.some(e => (exByName(e.name) || {}).m === 'Boxeo')) throw new Error('nobox');
+  const r = cxAssemble(cfg, { kind: base.kind, warmupItems: phase(data.calentamiento, base.warmupItems), exercises: uniq, finisherItems: fin, cooldownItems: phase(data.vueltaALaCalma, base.cooldownItems) }, 'ai');
+  if (typeof data.nombre === 'string' && data.nombre.trim()) r.name = data.nombre.trim().slice(0, 80);
+  return cxRefresh(r);
+}
+
+/* ---------- cambiar ejercicio ---------- */
+function cxSwapOptions(r, block, i) {
+  const list = block === 'final' ? r.finisherItems : r.exercises;
+  const old = list[i]; if (!old) return [];
+  const cfg = cxNormCfg(r.cfg || {});
+  const lib = exByName(old.name);
+  const inUse = new Set((r.exercises || []).concat(r.finisherItems || []).map(e => e.name));
+  let pool;
+  if (old.focus === 'box' || (lib && lib.m === 'Boxeo')) pool = EXERCISES.filter(e => e.m === 'Boxeo');
+  else if (lib && lib.grp) pool = EXERCISES.filter(e => e.grp && (old.focus === 'caminar' ? /camin|senderismo|marcha/i.test(e.n) || e.grp === 'aire' : true));
+  else if (old.pattern) { const p = old.pattern; pool = (CX_CANDS[p] || []).map(n => exByName(n)).filter(Boolean).concat(EXERCISES.filter(e => lib && e.m === lib.m)); }
+  else pool = EXERCISES.filter(e => lib && e.m === lib.m && e.m !== 'Movilidad');
+  const seen = new Set();
+  pool = pool.filter(e => e && !seen.has(e.n) && seen.add(e.n) && !inUse.has(e.n) && cxUsable(e, cfg));
+  pool.sort((a, b) => ((lib && b.m === lib.m) - (lib && a.m === lib.m)) || ((lib && b.e === lib.e) - (lib && a.e === lib.e)));
+  return pool;
+}
+function cxSwap(r, block, i, name) {
+  const list = block === 'final' ? r.finisherItems : r.exercises;
+  const old = list[i]; if (!old) return false;
+  const opts = cxSwapOptions(r, block, i);
+  const pick = name ? opts.find(e => e.n === name) : opts[0];
+  if (!pick) return false;
+  const cfg = cxNormCfg(r.cfg || {});
+  let n;
+  if (pick.m === 'Boxeo') n = { ...old, name: pick.n, type: 'rounds' };
+  else if (pick.grp) { n = { ...old, name: pick.n, type: old.type === 'rounds' && pick.lt !== 'rounds' ? 'time' : old.type }; if (n.type === 'time' || n.type === 'distance') n.notes = (old.interval ? '' : '') + cxPaceText(pick.n, Math.round(cxWorkSec(old) * num(old.sets, 1) / 60), cfg); }
+  else { n = cxStrengthEx(pick.n, old.pattern || cxPatternOf(pick.n), cfg, old.focus); n.sets = old.sets; n.block = old.block; if (old.notes && /Finalizador|Complementario/.test(old.notes)) n.notes = old.notes; }
+  n.block = old.block || 'principal';
+  list[i] = n;
+  cxRefresh(r);
+  return true;
+}
+
+/* ---------- progresión según historial ---------- */
+function cxHistoryFor(r) {
+  const ids = [r.id].concat(r.planRef ? [] : []);
+  const list = (S.workouts || []).filter(w => (w.routineId && ids.includes(w.routineId)) || (!w.routineId && w.name === r.name) || (r.savedName && w.name === r.savedName));
+  return list.sort((a, b) => (b.d + (b.t || '')).localeCompare(a.d + (a.t || '')));
+}
+function cxProgression(r) {
+  const hist = cxHistoryFor(r);
+  if (!hist.length) return null;
+  const last = hist[0];
+  const exs = last.exercises || [];
+  const planned = (r.exercises || []).concat(r.finisherItems || []);
+  let plannedSets = 0, doneSets = 0; const rpes = [];
+  planned.forEach(p => {
+    const w = exs.find(x => x.name === p.name);
+    if (!w) return;
+    plannedSets += Math.max(1, Math.round(num(p.sets, 1)));
+    (w.sets || []).forEach(s => { if (s.done) { doneSets++; if (num(s.rpe)) rpes.push(num(s.rpe)); } });
+  });
+  exs.forEach(x => { if (!planned.some(p => p.name === x.name)) (x.sets || []).forEach(s => { if (s.done && num(s.rpe)) rpes.push(num(s.rpe)); }); });
+  if (num(last.rpe)) rpes.push(num(last.rpe));
+  const ratio = plannedSets ? doneSets / plannedSets : 0;
+  const avg = rpes.length ? rpes.reduce((a, b) => a + b, 0) / rpes.length : null;
+  const safe = cxSafe();
+  let dir = 'igual', why = '';
+  if (ratio < 0.8 || (avg !== null && avg >= 8.5)) { dir = 'bajar'; why = ratio < 0.8 ? 'la última vez completaste ' + Math.round(ratio * 100) + '% de las series' : 'la última vez se sintió muy dura (RPE ' + r1(avg) + ')'; }
+  else if (ratio >= 0.99 && (avg === null || avg <= 6.5)) { dir = 'subir'; why = avg === null ? 'completaste todas las series' : 'completaste todo con esfuerzo bajo (RPE ' + r1(avg) + ')'; }
+  else { dir = 'igual'; why = avg !== null ? 'la última vez fue un esfuerzo medio (RPE ' + r1(avg) + ')' : 'completaste casi todo'; }
+  const changes = [];
+  const apply = (e) => {
+    const c = { name: e.name, from: '', to: '' };
+    if (dir === 'subir') {
+      if (e.type === 'reps') {
+        if (num(e.kg) > 0) { c.from = e.kg + ' kg'; e.kg = r1(num(e.kg) + (num(e.kg) >= 20 ? 2.5 : 1)); c.to = e.kg + ' kg'; }
+        else {
+          const m = String(e.reps).match(/\d+/g);
+          c.from = e.reps + ' reps';
+          if (m) { const top = Math.min(20, Math.max(...m.map(Number)) + (safe ? 1 : 2)); e.reps = m.length > 1 ? Math.min(...m.map(Number)) + '-' + top : String(top); }
+          c.to = e.reps + ' reps';
+        }
+      } else if (e.type === 'rounds') {
+        if (e.sets < (safe ? 6 : 8)) { c.from = e.sets + ' rounds'; e.sets += 1; c.to = e.sets + ' rounds'; }
+        else { c.from = fmtDur(e.time); e.time = Math.min(safe ? 120 : 180, e.time + 15); c.to = fmtDur(e.time); }
+      } else {
+        c.from = fmtDur(e.time);
+        e.time = Math.round(e.time * 1.1 / 5) * 5;
+        if (e.time >= 600) e.time = Math.min(e.time, Math.round(num(e._maxTime, 3600)));
+        c.to = fmtDur(e.time);
+      }
+    } else if (dir === 'bajar') {
+      if (e.type === 'reps') {
+        if (num(e.kg) > 0) { c.from = e.kg + ' kg'; e.kg = Math.max(0, r1(num(e.kg) - (num(e.kg) >= 20 ? 2.5 : 1))); c.to = e.kg + ' kg'; }
+        else { const m = String(e.reps).match(/\d+/g); c.from = e.reps + ' reps'; if (m) { const lo = Math.max(3, Math.min(...m.map(Number)) - 2); e.reps = m.length > 1 ? lo + '-' + Math.max(lo, Math.max(...m.map(Number)) - 2) : String(lo); } c.to = e.reps + ' reps'; }
+      } else if (e.sets > 1) { c.from = e.sets + (e.type === 'rounds' ? ' rounds' : ' series'); e.sets -= 1; c.to = e.sets + (e.type === 'rounds' ? ' rounds' : ' series'); }
+      else { c.from = fmtDur(e.time); e.time = Math.max(30, Math.round(e.time * 0.9 / 5) * 5); c.to = fmtDur(e.time); }
+      if (num(e.rpe)) e.rpe = Math.max(4, num(e.rpe) - 1);
+    }
+    if (c.from && c.from !== c.to) changes.push(c);
+  };
+  return { dir, why, date: last.d, avg, ratio, apply, changes };
+}
+
+window.FitIACoach = { cxLocal, cxGenerate, cxNormCfg, cxSwap, cxSwapOptions, cxCues, cxProgression, cxRefresh, cxSessionSeconds, cxSessionKcal, cxPaceInfo, CX_COMBOS };
+
+/* ===================== planes de 4/8 semanas ===================== */
+function cxWeekFactor(weeks, w) {
+  // [factor de volumen, etiqueta]
+  if (weeks === 4) return [[1, 'Base'], [1.1, 'Progresión'], [1.18, 'Progresión'], [0.75, 'Descarga']][w - 1];
+  return [[1, 'Base'], [1.08, 'Progresión'], [1.15, 'Progresión'], [0.75, 'Descarga'], [1.15, 'Construcción'], [1.22, 'Construcción'], [1.28, 'Pico'], [0.75, 'Descarga']][w - 1];
+}
+function cxDayTemplates(cfg) {
+  const f = cfg.focus || [];
+  const eq = cfg.equip || [];
+  const box = f.includes('box') || cfg.goal === 'box' || ((eq.includes('costal') || eq.includes('guantes')) && !f.length);
+  const walkGoal = cfg.goal === 'caminar' || cfg.goal === 'bajar' || f.includes('caminar');
+  const strF = f.filter(x => CX_STRENGTH_F.includes(x));
+  const cardioF = f.filter(x => ['cardio', 'aire', 'airelibre', 'deportes', 'hiit'].includes(x));
+  const strength = strF.length ? strF : ['full'];
+  const T = {
+    box: { label: 'Box', focus: ['box'], goal: cfg.goal === 'box' ? 'box' : cfg.goal },
+    fuerza: { label: 'Fuerza', focus: strength, goal: cfg.goal === 'caminar' ? 'bajar' : cfg.goal },
+    caminar: { label: 'Caminata', focus: ['caminar'], goal: 'caminar' },
+    cardio: { label: 'Cardio / aire libre', focus: cardioF.length ? cardioF : ['airelibre'], goal: cfg.goal },
+    movilidad: { label: 'Movilidad', focus: ['full'], goal: 'movilidad' },
+    mixto: { label: box ? 'Box + caminata' : 'Fuerza + caminata', focus: (box ? ['box'] : strength).concat(['caminar']), goal: cfg.goal }
+  };
+  const n = cfg.weekdays.length;
+  let seq;
+  if (cfg.goal === 'movilidad') seq = ['movilidad', 'caminar', 'movilidad', 'fuerza', 'caminar', 'movilidad'];
+  else if (cfg.goal === 'caminar' || (f.length === 1 && f[0] === 'caminar')) seq = ['caminar', 'mixto', 'caminar', 'fuerza', 'caminar', 'cardio'];
+  else if (box && walkGoal) seq = ['box', 'caminar', 'fuerza', 'caminar', 'mixto', 'cardio'];
+  else if (box) seq = ['box', 'fuerza', 'box', 'caminar', 'fuerza', 'cardio'];
+  else if (walkGoal) seq = ['fuerza', 'caminar', 'cardio', 'caminar', 'mixto', 'fuerza'];
+  else if (cardioF.length && !strF.length) seq = ['cardio', 'caminar', 'cardio', 'fuerza', 'caminar', 'cardio'];
+  else seq = ['fuerza', 'caminar', 'fuerza', 'cardio', 'fuerza', 'caminar'];
+  if (n === 1) seq = [seq[0]];
+  return seq.slice(0, n).map(k => T[k]);
+}
+function cxWalkMinutesForWeek(cfg, weeks, w) {
+  const gentle = cxGentle(cfg);
+  const start = gentle ? 20 : 25;
+  const top = weeks === 4 ? (gentle ? 40 : 50) : (gentle ? 50 : 60);
+  const [k, tag] = cxWeekFactor(weeks, w);
+  if (tag === 'Descarga') return Math.max(15, Math.round((start + (top - start) * ((w - 2) / Math.max(1, weeks - 2))) * 0.75 / 5) * 5);
+  const idx = w <= 4 ? w - 1 : w - 2; // sin contar descargas
+  const steps = weeks === 4 ? 2 : 5;
+  return Math.round((start + (top - start) * (idx / steps)) / 5) * 5;
+}
+async function cxBuildPlan(cfg, useAI) {
+  cfg = cxNormCfg(cfg);
+  const weeks = cfg.weeks;
+  const templates = cxDayTemplates(cfg);
+  const today = dkey();
+  // empieza hoy si hoy es día elegido; si no, el siguiente día elegido
+  let start = today;
+  for (let i = 0; i < 7; i++) { if (cfg.weekdays.includes(parseD(start).getDay())) break; start = addDays(start, 1); }
+  const startDow = parseD(start).getDay();
+  const order = cfg.weekdays.slice().sort((a, b) => ((a - startDow + 7) % 7) - ((b - startDow + 7) % 7));
+  const plan = { id: uid(), v: 1, created: Date.now(), weeks, cfg: copyData(cfg), start, source: 'local', days: [], title: '' };
+  let aiUsed = false;
+  for (let w = 1; w <= weeks; w++) {
+    const [k, tag] = cxWeekFactor(weeks, w);
+    for (let di = 0; di < order.length; di++) {
+      const wd = order[di];
+      const offset = (w - 1) * 7 + ((wd - startDow + 7) % 7);
+      const date = addDays(start, offset);
+      const t = templates[di];
+      const dcfg = cxNormCfg({ ...cfg, focus: t.focus, goal: t.goal, minutes: cfg.minutes, mode: 'sesion' });
+      let r;
+      if (useAI && !aiUsed && w === 1) { r = await cxGenerate(dcfg); aiUsed = r.source === 'ai'; }
+      else r = cxLocal(dcfg);
+      if (t.focus.includes('caminar') && t.focus.length === 1) {
+        const wm = cxWalkMinutesForWeek(cfg, weeks, w);
+        const main = r.exercises.filter(e => e.focus === 'caminar');
+        const cur = main.reduce((a, e) => a + cxExSec(e), 0) / 60;
+        if (main.length && cur > 0) { const f = wm / cur; main.forEach(e => { if (e.sets > 1 && e.interval) e.sets = Math.max(2, Math.round(e.sets * f)); else e.time = Math.max(300, Math.round(e.time * f / 30) * 30); }); }
+      } else cxScaleSession(r, k, dcfg);
+      r.name = 'S' + w + ' · ' + t.label + ' · ' + fmtShort(date);
+      r.planRef = { planId: plan.id, week: w, date };
+      cxRefresh(r);
+      plan.days.push({ date, week: w, weekday: wd, label: t.label, tag, routine: r });
+    }
+  }
+  plan.source = aiUsed ? 'ai' : 'local';
+  plan.end = plan.days.length ? plan.days[plan.days.length - 1].date : start;
+  const goals = lbl(CX_GOALS, cfg.goal);
+  plan.title = 'Plan de ' + weeks + ' semanas · ' + plain(goals) + ' · ' + cfg.weekdays.length + ' días/sem';
+  return plan;
+}
+function cxActivePlan() { return S.coachPlan && Array.isArray(S.coachPlan.days) ? S.coachPlan : null; }
+function cxPlanToday() {
+  const p = cxActivePlan(); if (!p) return null;
+  const d = dkey();
+  return p.days.find(x => x.date === d) || null;
+}
+function cxPlanNext() {
+  const p = cxActivePlan(); if (!p) return null;
+  const d = dkey();
+  return p.days.find(x => x.date > d) || null;
+}
+function cxDayDone(day) {
+  return (S.workouts || []).some(w => w.d === day.date && (w.routineId === day.routine.id || w.name === day.routine.name));
+}
+
+/* ===================== interfaz ===================== */
+let CX_LAST = null; // última sesión generada en la hoja (para pruebas)
+
+function cxChips(arr, attr, isOn, multi) {
+  return '<div class="chips qr-chips">' + arr.map(([k, l]) => '<button type="button" class="chip ' + (isOn(k) ? 'on' : '') + '" data-' + attr + '="' + k + '"' + (multi ? ' aria-pressed="' + isOn(k) + '"' : '') + '>' + l + '</button>').join('') + '</div>';
+}
+function cxCfgFromPrefs() {
+  const p = S.quickPrefs || {};
+  const c = S.coachPrefs || {};
+  return cxNormCfg({ ...p, ...c, focus: Array.isArray(c.focus) ? c.focus : p.focus, equip: Array.isArray(c.equip) ? c.equip : p.equip, minutes: c.minutes || p.minutes });
+}
+function cxSavePrefs(cfg) {
+  S.coachPrefs = copyData(cfg);
+  S.quickPrefs = { ...(S.quickPrefs || {}), minutes: cfg.minutes, focus: cfg.focus.filter(f => QR_FOCUS.some(x => x[0] === f)), equip: cfg.equip };
+  save();
+}
+
+function cxConfigHtml(cfg) {
+  const online = getKey() && isOnline();
+  const std = [15, 30, 45, 60, 90];
+  const custom = !std.includes(cfg.minutes);
+  let h = '<div class="seg" style="margin-bottom:12px"><button type="button" data-mode="sesion" class="' + (cfg.mode === 'sesion' ? 'on' : '') + '">Una sesión</button><button type="button" data-mode="plan" class="' + (cfg.mode === 'plan' ? 'on' : '') + '">Plan de semanas</button></div>';
+  if (cfg.mode === 'plan') h += '<div class="seg" style="margin-bottom:8px"><button type="button" data-weeks="4" class="' + (cfg.weeks === 4 ? 'on' : '') + '">Plan de 4 semanas</button><button type="button" data-weeks="8" class="' + (cfg.weeks === 8 ? 'on' : '') + '">Plan de 8 semanas</button></div>';
+  h += '<h3>1. ¿Cuánto tiempo tienes' + (cfg.mode === 'plan' ? ' por sesión' : '') + '?</h3>' + cxChips(std.map(n => [n, n + ' min']).concat([['custom', 'Otro']]), 'time', k => k === 'custom' ? custom : (!custom && cfg.minutes === +k)) +
+    (custom ? '<label class="f">Minutos (5 a 120)</label><input class="inp" type="number" id="cxCustom" min="5" max="120" step="1" inputmode="numeric" value="' + cfg.minutes + '">' : '');
+  h += '<h3 style="margin-top:18px">2. ¿Qué quieres entrenar?</h3><p class="small muted" style="margin:4px 0 0">Puedes elegir varias opciones. Combina por ejemplo Box + Caminar.</p>' +
+    cxChips(CX_FOCUS, 'focus', k => cfg.focus.includes(k), true);
+  if (cfg.focus.includes('caminar') || cfg.goal === 'caminar') {
+    h += '<label class="f">Tipo de caminata</label>' + cxChips([['auto', 'Donde sea'], ['playa', '🏖️ En la playa'], ['arena', 'En arena'], ['inclinada', 'Con pendiente'], ['senderismo', 'Senderismo']], 'place', k => (cfg.walkPlace || 'auto') === k) +
+      '<label class="f">Estilo</label>' + cxChips([['auto', 'Automático'], ['continuo', 'Continua'], ['intervalos', 'Intervalos caminar-trotar']], 'style', k => (cfg.walkStyle || 'auto') === k);
+  }
+  h += '<h3 style="margin-top:18px">3. Tu objetivo</h3>' + cxChips(CX_GOALS, 'goal', k => cfg.goal === k);
+  h += '<h3 style="margin-top:18px">4. Tu nivel</h3>' + cxChips(CX_LEVELS, 'level', k => cfg.level === k);
+  h += '<h3 style="margin-top:18px">5. Equipo disponible</h3><p class="small muted" style="margin:4px 0 0">El peso corporal siempre está disponible.</p>' + cxChips(CX_EQUIP, 'eq', k => cfg.equip.includes(k), true);
+  h += '<h3 style="margin-top:18px">6. Intensidad</h3>' + cxChips(CX_INT, 'int', k => cfg.intensity === k) + (cxSafe() && cfg.intensity === 'alta' ? '<p class="small muted">Por tu edad la intensidad se mantiene moderada (RPE máximo 7).</p>' : '');
+  h += '<h3 style="margin-top:18px">7. Lesiones o zonas a evitar <span class="small muted">(opcional)</span></h3>' + cxChips(CX_INJ, 'inj', k => cfg.injuries.includes(k), true);
+  h += '<h3 style="margin-top:18px">8. Días de entreno por semana</h3><p class="small muted" style="margin:4px 0 0">' + (cfg.mode === 'plan' ? 'El plan se acomoda en estos días.' : 'Se usa para tus planes de semanas.') + '</p>' +
+    cxChips(CX_WD.map(([k, l]) => [k, l + '<small style="display:block;font-size:10px">' + CX_WD_FULL[k].slice(0, 3) + '</small>']), 'wd', k => cfg.weekdays.includes(+k), true) +
+    '<p class="small muted">' + cfg.weekdays.length + ' día' + (cfg.weekdays.length === 1 ? '' : 's') + ' por semana</p>';
+  h += '<div class="note" style="margin-top:12px">' + (online ? 'La IA usará estas opciones. Si no responde, se crea igual con el generador sin conexión.' : 'Se creará sin conexión con el generador automático, usando la biblioteca de ejercicios y actividades.') + (cxSafe() ? '<br>Para tu edad: técnica primero, RPE máximo 7 y volumen moderado.' : '') + '</div>';
+  return h;
+}
+
+function cxHowHtml(name) {
+  const c = cxCues(name);
+  return '<details class="cx-how"><summary>Cómo se hace</summary><ul>' + c.cues.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul><div class="cx-mistake">⚠️ Error común: ' + esc(c.mistake) + '</div></details>';
+}
+function cxPresc(e) {
+  const s = Math.max(1, Math.round(num(e.sets, 1)));
+  const unit = e.type === 'rounds' ? (s === 1 ? 'round' : 'rounds') : (s === 1 ? 'serie' : 'series');
+  let work;
+  if (e.type === 'reps') work = esc(e.reps || '10') + ' reps';
+  else if (e.type === 'distance') work = fmtDist(e.dist) + (e.time ? ' · ' + fmtDur(e.time) : '');
+  else work = fmtDur(e.time);
+  let t = s + ' ' + unit + ' × ' + work;
+  if (num(e.kg) > 0) t += ' · ' + e.kg + ' kg';
+  return t;
+}
+function cxExCard(e, i, block, editable) {
+  const meta = [];
+  if (positive(e.rest)) meta.push('Descanso ' + fmtDur(e.rest));
+  if (e.tempo && e.type === 'reps') meta.push('Tempo ' + esc(e.tempo));
+  if (num(e.rpe)) meta.push('RPE ' + esc(e.rpe));
+  const lib = exByName(e.name);
+  return '<div class="card tight qr-ex cx-ex" data-cx="' + i + '" data-block="' + block + '"><div class="between"><b>' + (i + 1) + '. ' + (lib ? lib.i + ' ' : '') + esc(e.name) + '</b>' +
+    (editable ? '<div class="row" style="gap:4px"><button type="button" class="btn sm" data-cxact="swap" aria-label="Cambiar ejercicio">↻ Cambiar</button><button type="button" class="icon-btn" data-cxact="remove" aria-label="Quitar">✕</button></div>' : '') + '</div>' +
+    '<div class="cx-presc">' + cxPresc(e) + '</div>' + (meta.length ? '<div class="small muted">' + meta.join(' · ') + '</div>' : '') +
+    (e.combos && e.combos.length ? '<div class="cx-combos"><b>Combos:</b> ' + e.combos.map(c => '<span class="tag">' + esc(Array.isArray(c) ? cxComboText(c) : c) + '</span>').join(' ') + '</div>' : '') +
+    (e.notes ? '<div class="small" style="margin-top:4px">' + esc(e.notes) + '</div>' : '') +
+    cxHowHtml(e.name) +
+    (editable ? '<details class="cx-edit"><summary>Editar series, tiempo y descanso</summary><div class="log-grid">' + lf(e.type === 'rounds' ? 'Rounds' : 'Series', 'sets', e.sets, 'number', 'min="1" max="30" step="1"') +
+      (e.type === 'time' || e.type === 'rounds' ? lf('Segundos', 'time', e.time, 'number', 'min="5"') : lf('Repeticiones', 'reps', e.reps, 'text')) +
+      lf('Descanso (s)', 'rest', e.rest, 'number') + lf('Peso (kg)', 'kg', e.kg || '', 'number', 'placeholder="0"') + '</div></details>' : '') +
+    '</div>';
+}
+function cxPhaseCard(title, list, min) {
+  if (!list || !list.length) return '';
+  return '<div class="card tight cx-phase"><b>' + title + ' · ' + min + ' min</b><div class="list" style="margin-top:6px">' + list.map(e => '<div class="item"><div class="grow"><b>' + esc(e.name) + '</b><span>' + (e.sets > 1 ? e.sets + ' × ' : '') + fmtDur(e.time) + (e.notes ? ' · ' + esc(e.notes) : '') + '</span></div></div>').join('') + '</div></div>';
+}
+function cxWalkSummary(r) {
+  const walks = (r.exercises || []).concat(r.finisherItems || []).filter(e => /camin|senderismo|marcha|trotar/i.test(e.name));
+  if (!walks.length) return '';
+  let mins = 0, steps = 0, km = 0;
+  walks.forEach(e => {
+    const m = cxExSec(e) / 60; mins += m;
+    const p = cxPaceInfo(e.name, m, r.cfg); if (p) { steps += p.steps; km += p.km; }
+  });
+  const today = num(S.steps[dkey()]);
+  const goalSteps = cxGentle(cxNormCfg(r.cfg || {})) ? 8000 : 10000;
+  return '<div class="note cx-walk" style="margin-top:10px">🚶 Caminata: ~' + Math.round(mins) + ' min · ~' + (Math.round(km * 100) / 100) + ' km · ~' + Math.round(steps).toLocaleString('es-MX') + ' pasos. Meta diaria sugerida: ' + goalSteps.toLocaleString('es-MX') + ' pasos' + (today ? ' (hoy llevas ' + today.toLocaleString('es-MX') + ')' : '') + '.</div>';
+}
+function cxSessionHtml(r, opts = {}) {
+  const editable = opts.editable !== false;
+  cxRefresh(r);
+  const cfg = cxNormCfg(r.cfg || {});
+  let h = '<div class="qr-summary"><span class="tag">' + esc(r.source === 'ai' ? '✨ Creada con IA' : '⚙️ Generada sin conexión') + '</span><b>~' + r.estMin + ' min</b><span class="small muted">~' + r.estKcal + ' kcal</span></div>' +
+    (r.fallback ? '<p class="small muted">' + esc(r.fallback) + '</p>' : '') +
+    '<div class="small muted" style="margin:4px 0 8px">Objetivo: ' + esc(plain(lbl(CX_GOALS, cfg.goal))) + ' · Nivel: ' + esc(cfg.level) + ' · Intensidad: ' + esc(cfg.intensity) + (cfg.injuries.length ? ' · Evitando: ' + esc(cfg.injuries.map(k => lbl(CX_INJ, k).toLowerCase()).join(', ')) : '') + '</div>';
+  if (opts.progression) h += opts.progression;
+  if (editable) h += '<label class="f">Nombre</label><input class="inp" id="cxName" value="' + esc(r.name) + '">';
+  else h += '<h3 style="margin-top:8px">' + esc(r.name) + '</h3>';
+  h += '<div style="margin-top:10px">' + cxPhaseCard('🔥 Calentamiento', r.warmupItems, r.warmupMin) + '</div>';
+  h += '<h3 class="cx-block">💪 Bloque principal</h3>' + (r.exercises || []).map((e, i) => cxExCard(e, i, 'main', editable)).join('');
+  if (r.finisherItems && r.finisherItems.length) h += '<h3 class="cx-block">⚡ Finalizador</h3>' + r.finisherItems.map((e, i) => cxExCard(e, i, 'final', editable)).join('');
+  h += cxPhaseCard('🧘 Vuelta a la calma y estiramientos', r.cooldownItems, r.cooldownMin);
+  h += cxWalkSummary(r);
+  if (r.boxing) h += '<div class="card tight cx-box"><b>🥊 Rounds de box</b><div class="small muted">' + r.boxing.rounds + ' rounds de ' + fmtDur(r.boxing.work) + ' con ' + fmtDur(r.boxing.rest) + ' de descanso</div>' +
+    (r.boxing.combos.length ? '<div class="cx-combos">' + r.boxing.combos.map(c => '<span class="tag">' + esc(cxComboText(c)) + '</span>').join(' ') + '</div>' : '') +
+    '<button type="button" class="btn block" data-cxact="rounds" style="margin-top:8px">⏱️ Iniciar rounds con timer</button></div>';
+  h += '<p class="note" style="margin-top:10px">' + (cxSafe() ? 'Entrena con técnica, toma agua y descansa. Si usas pesas, hazlo con supervisión de un adulto o entrenador. ' : '') + 'Si algo te duele, detente.</p>';
+  return h;
+}
+
+function cxStartRounds(r) {
+  if (!r.boxing) return;
+  T.cfg.rounds = r.boxing.rounds; T.cfg.work = r.boxing.work; T.cfg.rest = r.boxing.rest;
+  closeAllSheets();
+  openBoxTimer(false, true);
+  const m = $('#timerScreen');
+  if (m && r.boxing.combos.length) {
+    const box = document.createElement('div'); box.className = 'card tight'; box.style.marginTop = '12px';
+    box.innerHTML = '<b>Combos de esta sesión</b><div class="cx-combos" style="margin-top:6px">' + r.boxing.combos.map(c => '<span class="tag">' + esc(cxComboText(c)) + '</span>').join(' ') + '</div>';
+    $('.inner', m).appendChild(box);
+  }
+}
+async function cxStartSession(r, before) {
+  if (TRAIN) {
+    if (!(await confirmBox('Tienes un entrenamiento sin terminar. ¿Descartarlo y empezar esta rutina?', 'Empezar esta rutina'))) return false;
+    stopWork(); TRAIN = null; $('#trainScreen')?.remove();
+  }
+  if (before) before();
+  closeAllSheets();
+  startTraining(r.id, copyData(r));
+  return true;
+}
+function cxSaveRoutine(r) {
+  const clean = copyData(r); delete clean.fallback;
+  clean.savedName = clean.name;
+  const i = S.routines.findIndex(x => x.id === clean.id);
+  if (i >= 0) S.routines[i] = clean; else S.routines.push(clean);
+  save();
+  return clean;
+}
+
+/* hoja principal: Rutina con IA */
+function cxSheet(opts = {}) {
+  let cfg = cxCfgFromPrefs();
+  if (opts.mode) cfg.mode = opts.mode;
+  let closed = false, r = null, saved = false, plan = null, prog = null, progApplied = false;
+  const sh = openSheet('✨ Rutina con IA', '<div id="cxBody"></div>', { footer: '<div id="cxFooter" style="width:100%;display:flex;gap:8px"></div>', onClose: () => { closed = true; } });
+  const body = $('#cxBody', sh.el), footer = $('#cxFooter', sh.el);
+  const syncCustom = () => { const c = $('#cxCustom', body); if (c) cfg.minutes = c.value === '' ? '' : num(c.value); };
+  const config = () => {
+    body.innerHTML = cxConfigHtml(cfg);
+    footer.innerHTML = '<button class="btn primary block" id="cxGo">' + (cfg.mode === 'plan' ? '📅 Crear plan de ' + cfg.weeks + ' semanas' : '✨ Crear mi rutina') + '</button>';
+    $$('[data-mode]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.mode = b.dataset.mode; config(); });
+    $$('[data-weeks]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.weeks = +b.dataset.weeks; config(); });
+    $$('[data-time]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.minutes = b.dataset.time === 'custom' ? (std0(cfg.minutes) ? 40 : cfg.minutes) : +b.dataset.time; config(); });
+    $$('[data-focus]', body).forEach(b => b.onclick = () => { syncCustom(); const f = b.dataset.focus; cfg.focus = cfg.focus.includes(f) ? cfg.focus.filter(x => x !== f) : [...cfg.focus, f]; config(); });
+    $$('[data-place]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.walkPlace = b.dataset.place; config(); });
+    $$('[data-style]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.walkStyle = b.dataset.style; config(); });
+    $$('[data-goal]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.goal = b.dataset.goal; config(); });
+    $$('[data-level]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.level = b.dataset.level; config(); });
+    $$('[data-int]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.intensity = b.dataset.int; config(); });
+    $$('[data-inj]', body).forEach(b => b.onclick = () => { syncCustom(); const k = b.dataset.inj; cfg.injuries = cfg.injuries.includes(k) ? cfg.injuries.filter(x => x !== k) : [...cfg.injuries, k]; config(); });
+    $$('[data-eq]', body).forEach(b => b.onclick = () => {
+      syncCustom(); const k = b.dataset.eq;
+      if (k === 'nada') cfg.equip = [];
+      else cfg.equip = cfg.equip.includes(k) ? cfg.equip.filter(x => x !== k) : [...cfg.equip.filter(x => x !== 'nada'), k];
+      config();
+    });
+    $$('[data-wd]', body).forEach(b => b.onclick = () => {
+      syncCustom(); const k = +b.dataset.wd;
+      if (cfg.weekdays.includes(k)) { if (cfg.weekdays.length > 1) cfg.weekdays = cfg.weekdays.filter(x => x !== k); }
+      else if (cfg.weekdays.length < 6) cfg.weekdays = [...cfg.weekdays, k];
+      else toast('Máximo 6 días por semana');
+      cfg.days = cfg.weekdays.length; config();
+    });
+    $('#cxGo', footer).onclick = generate;
+    body.onclick = null;
+  };
+  const std0 = (m) => [15, 30, 45, 60, 90].includes(+m);
+  const validate = () => {
+    syncCustom();
+    if (!Number.isInteger(Number(cfg.minutes)) || num(cfg.minutes) < 5 || num(cfg.minutes) > 120) { toast('Elige un tiempo de 5 a 120 minutos'); return false; }
+    cfg.minutes = Number(cfg.minutes);
+    return true;
+  };
+  const loading = (txt) => { body.innerHTML = '<div class="empty" style="padding:45px 10px"><div style="font-size:36px;margin-bottom:12px">✨</div><b>' + txt + '</b><p class="small">Adaptándola a tus opciones.</p></div>'; footer.innerHTML = ''; };
+  const generate = async () => {
+    if (!validate()) return;
+    cxSavePrefs(cfg); requestPersistence();
+    if (cfg.mode === 'plan') {
+      loading('Preparando tu plan de ' + cfg.weeks + ' semanas…');
+      const p = await cxBuildPlan(cfg, true);
+      if (closed) return;
+      plan = p; planView(); return;
+    }
+    loading('Preparando tu rutina…');
+    const g = await cxGenerate(cfg);
+    if (closed) return;
+    r = g; saved = false; progApplied = false; CX_LAST = r;
+    result();
+  };
+  const progressionHtml = () => {
+    const savedR = S.routines.find(x => x.id === r.id) || r;
+    const p = cxProgression({ ...savedR, name: r.name });
+    prog = p;
+    if (!p) return '';
+    const icon = p.dir === 'subir' ? '📈' : p.dir === 'bajar' ? '📉' : '➖';
+    const txt = p.dir === 'subir' ? 'Sugerencia: sube un poco (más reps, tiempo o peso).' : p.dir === 'bajar' ? 'Sugerencia: baja un poco el volumen o el peso hoy.' : 'Sugerencia: mantén lo mismo y mejora la técnica.';
+    return '<div class="note cx-prog" style="margin-bottom:10px">' + icon + ' ' + esc(txt) + '<br><span class="small">Porque ' + esc(p.why) + ' (' + fmtShort(p.date) + ').</span>' +
+      (p.dir !== 'igual' && !progApplied ? ' <button type="button" class="btn sm" data-cxact="apply-prog" style="margin-top:6px">Aplicar sugerencia</button>' : '') + (progApplied ? ' <b>✓ Aplicada</b>' : '') + '</div>';
+  };
+  const result = () => {
+    body.oninput = null;
+    body.innerHTML = cxSessionHtml(r, { progression: progressionHtml() }) +
+      '<div class="row wrap-row"><button class="btn block" id="cxAgain">↻ Regenerar</button><button class="btn block" id="cxBack">Cambiar opciones</button></div>';
+    footer.innerHTML = '<button class="btn block" id="cxSave">' + (saved ? '✓ Actualizar' : '💾 Guardar') + '</button><button class="btn primary block" id="cxStart">▶ Entrenar ahora</button>';
+    $('#cxName', body).oninput = (ev) => { r.name = ev.target.value; };
+    body.oninput = (ev) => {
+      if (ev.target.id === 'cxName') { r.name = ev.target.value; return; }
+      const c = ev.target.closest('[data-cx]'); if (!c || !ev.target.dataset.f) return;
+      const list = c.dataset.block === 'final' ? r.finisherItems : r.exercises;
+      const e = list[+c.dataset.cx], f = ev.target.dataset.f;
+      e[f] = f === 'reps' ? ev.target.value : ev.target.value === '' ? '' : positive(ev.target.value);
+      if (f === 'sets') e.sets = Math.max(1, Math.round(num(e.sets, 1)));
+      cxRefresh(r);
+      const sm = $('.qr-summary', body); if (sm) { $('b', sm).textContent = '~' + r.estMin + ' min'; $$('span', sm)[1].textContent = '~' + r.estKcal + ' kcal'; }
+    };
+    body.onclick = (ev) => {
+      const b = ev.target.closest('[data-cxact]'); if (!b) return;
+      const a = b.dataset.cxact;
+      if (a === 'rounds') { cxStartRounds(r); return; }
+      if (a === 'apply-prog') {
+        if (prog && !progApplied) { (r.exercises || []).concat(r.finisherItems || []).forEach(e => prog.apply(e)); progApplied = true; cxRefresh(r); toast('Sugerencia aplicada'); }
+        result(); return;
+      }
+      const c = b.closest('[data-cx]'); if (!c) return;
+      const i = +c.dataset.cx, block = c.dataset.block;
+      if (a === 'remove') { (block === 'final' ? r.finisherItems : r.exercises).splice(i, 1); cxRefresh(r); }
+      if (a === 'swap') { cxSwapSheet(r, block, i, () => { const sc = body.scrollTop; result(); body.scrollTop = sc; }); return; }
+      const sc = body.scrollTop; result(); body.scrollTop = sc;
+    };
+    $('#cxAgain', body).onclick = generate;
+    $('#cxBack', body).onclick = () => { body.onclick = null; body.oninput = null; config(); };
+    $('#cxSave', footer).onclick = () => { r.name = ($('#cxName', body) || {}).value?.trim() || r.name || 'Mi rutina'; cxSaveRoutine(r); saved = true; toast('Rutina guardada en Mis rutinas'); $('#cxSave', footer).textContent = '✓ Actualizar'; };
+    $('#cxStart', footer).onclick = () => { r.name = ($('#cxName', body) || {}).value?.trim() || r.name || 'Mi rutina'; cxStartSession(r, () => { if (saved) cxSaveRoutine(r); }); };
+    body.scrollTop = 0;
+  };
+  const planView = (week) => {
+    const w = week || 1;
+    const days = plan.days.filter(d => d.week === w);
+    const tag = days[0] ? days[0].tag : '';
+    body.innerHTML = '<div class="qr-summary"><span class="tag">' + esc(plan.source === 'ai' ? '✨ Con IA' : '⚙️ Sin conexión') + '</span><b>' + esc(plan.title) + '</b></div>' +
+      '<p class="small muted">Del ' + fmtShort(plan.start) + ' al ' + fmtShort(plan.end) + '. Cada semana sube poco a poco el volumen o la intensidad; la semana de descarga baja el volumen para recuperar.</p>' +
+      '<div class="chips qr-chips">' + Array.from({ length: plan.weeks }, (_, i) => '<button type="button" class="chip ' + (w === i + 1 ? 'on' : '') + '" data-pw="' + (i + 1) + '">Sem ' + (i + 1) + '</button>').join('') + '</div>' +
+      '<div class="small" style="margin:6px 0"><b>Semana ' + w + ':</b> ' + esc(tag) + '</div>' +
+      days.map((d, i) => '<div class="card tight"><div class="between"><div><b>' + esc(CX_WD_FULL[d.weekday][0].toUpperCase() + CX_WD_FULL[d.weekday].slice(1)) + ' ' + fmtShort(d.date) + ' · ' + esc(d.label) + '</b><div class="small muted">~' + d.routine.estMin + ' min · ~' + d.routine.estKcal + ' kcal · ' + d.routine.exercises.length + ' ejercicios</div></div><button type="button" class="btn sm" data-pd="' + plan.days.indexOf(d) + '">Ver</button></div>' +
+        '<div class="small muted" style="margin-top:6px">' + d.routine.exercises.slice(0, 4).map(e => esc(e.name) + ' (' + esc(cxPresc(e)) + ')').join(' · ') + '</div></div>').join('') +
+      '<div class="row wrap-row"><button class="btn block" id="cxPlanBack">Cambiar opciones</button></div>';
+    footer.innerHTML = '<button class="btn primary block" id="cxPlanSave">📅 Guardar plan y ponerlo en mi calendario</button>';
+    $$('[data-pw]', body).forEach(b => b.onclick = () => planView(+b.dataset.pw));
+    $$('[data-pd]', body).forEach(b => b.onclick = () => cxPlanDaySheet(plan, +b.dataset.pd, false));
+    $('#cxPlanBack', body).onclick = config;
+    $('#cxPlanSave', footer).onclick = () => {
+      S.coachPlan = copyData(plan); save();
+sh.close(); go('hoy'); toast('Plan guardado: revisa tu entreno de hoy');
+    };
+    body.scrollTop = 0;
+  };
+  if (opts.viewPlan && cxActivePlan()) { plan = cxActivePlan(); planView(); }
+  else if (opts.routine) { r = copyData(opts.routine); saved = !!S.routines.find(x => x.id === r.id); CX_LAST = r; result(); }
+  else config();
+  return sh;
+}
+function cxSwapSheet(r, block, i, done) {
+  const list = block === 'final' ? r.finisherItems : r.exercises;
+  const old = list[i];
+  const opts = cxSwapOptions(r, block, i);
+  const sh = openSheet('↻ Cambiar ' + esc(old.name), opts.length ? '<p class="small muted">Alternativas para el mismo músculo, con tu equipo y sin las zonas que quieres evitar.</p>' + opts.slice(0, 12).map(e => '<button class="opt" data-n="' + esc(e.n) + '"><span class="e">' + e.i + '</span><div>' + esc(e.n) + '<small>' + esc(e.m) + ' · ' + esc(e.e) + '</small></div></button>').join('') : '<div class="empty">No hay otro ejercicio parecido con tu equipo y tus zonas a evitar.</div>');
+  sh.el.onclick = (ev) => { const b = ev.target.closest('[data-n]'); if (!b) return; cxSwap(r, block, i, b.dataset.n); sh.close(); done && done(); };
+}
+
+/* ver un día del plan */
+function cxPlanDaySheet(plan, idx, active) {
+  const d = plan.days[idx]; if (!d) return;
+  const r = d.routine;
+  const sh = openSheet(esc(CX_WD_FULL[d.weekday]) + ' ' + fmtShort(d.date), cxSessionHtml(r, { editable: false }), { footer: '<button class="btn block" id="cxdSave">💾 Guardar en Mis rutinas</button><button class="btn primary block" id="cxdStart">▶ Entrenar ahora</button>' });
+  sh.el.onclick = (ev) => { if (ev.target.closest('[data-cxact="rounds"]')) cxStartRounds(r); };
+  $('#cxdSave', sh.el).onclick = () => { cxSaveRoutine(r); toast('Rutina guardada en Mis rutinas'); };
+  $('#cxdStart', sh.el).onclick = () => cxStartSession(r);
+}
+
+/* plan activo: tarjeta */
+function cxPlanCardHtml(context) {
+  const p = cxActivePlan();
+  if (!p) return context === 'rutinas' ? '<button class="btn block" data-act="cx-plan-new" style="margin-bottom:12px">📅 Plan de 4/8 semanas con IA</button>' : '';
+  const today = cxPlanToday(), next = cxPlanNext();
+  const done = p.days.filter(cxDayDone).length;
+  let h = '<div class="card cx-plan"><div class="between"><h3>📅 ' + esc(p.title) + '</h3><button class="icon-btn" data-act="cx-plan-menu" aria-label="Opciones del plan">⋯</button></div>' +
+    '<div class="small muted">' + done + '/' + p.days.length + ' sesiones completadas · termina el ' + fmtShort(p.end) + '</div><div class="bar" style="margin:8px 0"><i style="width:' + (done / Math.max(1, p.days.length) * 100) + '%;background:var(--acc)"></i></div>';
+  if (today) {
+    const r = today.routine;
+    h += '<div class="cx-today"><b>Entreno de hoy: ' + esc(today.label) + '</b> <span class="tag g">Sem ' + today.week + ' · ' + esc(today.tag) + '</span><div class="small muted">~' + r.estMin + ' min · ~' + r.estKcal + ' kcal · ' + r.exercises.slice(0, 3).map(e => esc(e.name)).join(', ') + '</div>' +
+      (cxDayDone(today) ? '<div class="small" style="color:var(--acc);margin-top:6px">✅ Completado hoy</div>' : '') +
+      '<div class="row" style="margin-top:8px"><button class="btn primary block" data-act="cx-plan-start" data-i="' + p.days.indexOf(today) + '">▶ Entrenar ahora</button><button class="btn" data-act="cx-plan-day" data-i="' + p.days.indexOf(today) + '">Ver</button></div></div>';
+  } else if (dkey() < p.start) h += '<div class="small">Tu plan empieza el ' + fmtDate(p.start) + ' ' + fmtShort(p.start) + '.</div>';
+  else if (next) h += '<div class="small">Hoy toca descanso 😌 · Siguiente: ' + esc(CX_WD_FULL[next.weekday]) + ' ' + fmtShort(next.date) + ' · ' + esc(next.label) + ' <button class="link" data-act="cx-plan-day" data-i="' + p.days.indexOf(next) + '">Ver</button></div>';
+  else h += '<div class="small">🏁 Terminaste tu plan. <button class="link" data-act="cx-plan-new">Crear otro</button></div>';
+  h += '<button class="btn sm block" data-act="cx-plan-view" style="margin-top:8px">Ver plan completo</button></div>';
+  return h;
+}
+function cxPlanViewSheet() {
+  const p = cxActivePlan(); if (!p) return cxSheet({ mode: 'plan' });
+  let week = (cxPlanToday() || cxPlanNext() || p.days[p.days.length - 1]).week;
+  const sh = openSheet('📅 ' + esc(p.title), '<div id="cxpv"></div>');
+  const draw = () => {
+    const days = p.days.filter(d => d.week === week);
+    $('#cxpv', sh.el).innerHTML = '<div class="chips qr-chips">' + Array.from({ length: p.weeks }, (_, i) => '<button type="button" class="chip ' + (week === i + 1 ? 'on' : '') + '" data-pw="' + (i + 1) + '">Sem ' + (i + 1) + '</button>').join('') + '</div>' +
+      '<div class="small" style="margin:6px 0"><b>Semana ' + week + ':</b> ' + esc(days[0] ? days[0].tag : '') + '</div>' +
+      days.map(d => '<div class="card tight"><div class="between"><div><b>' + (cxDayDone(d) ? '✅ ' : d.date === dkey() ? '📍 ' : '') + esc(CX_WD_FULL[d.weekday]) + ' ' + fmtShort(d.date) + ' · ' + esc(d.label) + '</b><div class="small muted">~' + d.routine.estMin + ' min · ~' + d.routine.estKcal + ' kcal</div></div><div class="row" style="gap:4px"><button class="btn sm" data-pd="' + p.days.indexOf(d) + '">Ver</button><button class="btn sm primary" data-ps="' + p.days.indexOf(d) + '">▶</button></div></div>' +
+        '<div class="small muted" style="margin-top:6px">' + d.routine.exercises.slice(0, 4).map(e => esc(e.name)).join(' · ') + '</div></div>').join('');
+    $$('[data-pw]', sh.el).forEach(b => b.onclick = () => { week = +b.dataset.pw; draw(); });
+    $$('[data-pd]', sh.el).forEach(b => b.onclick = () => cxPlanDaySheet(p, +b.dataset.pd, true));
+    $$('[data-ps]', sh.el).forEach(b => b.onclick = () => cxStartSession(p.days[+b.dataset.ps].routine));
+  };
+  draw();
+}
+
+/* rutinas guardadas: ver sesión completa */
+function cxSavedSheet(id) {
+  const r = S.routines.find(x => x.id === id); if (!r) return;
+  cxSheet({ routine: r });
+}
+
+/* ---------- enganches con la app existente ---------- */
+quickRoutineSheet = function () { cxSheet(); };
+
+const _cxStartTraining = startTraining;
+startTraining = function (id, transient = null) {
+  const before = TRAIN;
+  let arg = transient;
+  const src0 = transient || S.routines.find(x => x.id === id);
+  if (src0 && src0.cx && (src0.finisherItems || []).length) {
+    arg = copyData(src0);
+    arg.exercises = (arg.exercises || []).concat(src0.finisherItems.map(e => ({ ...e, block: 'final' })));
+  }
+  _cxStartTraining(id, arg);
+  if (TRAIN && TRAIN !== before) {
+    const src = transient || S.routines.find(x => x.id === id);
+    if (src) { TRAIN.routineId = src.id; TRAIN.cx = src.cx ? { boxing: src.boxing || null, finisher: (src.finisherItems || []).map(e => e.name) } : null; }
+    if (TRAIN.cx && TRAIN.cx.boxing && $("#trainScreen")) drawTrain();
+  }
+};
+
+const _cxFinish = finishTraining;
+finishTraining = async function () {
+  const t = TRAIN;
+  const n0 = S.workouts.length;
+  await _cxFinish();
+  if (t && S.workouts.length > n0 && t.routineId) { S.workouts[S.workouts.length - 1].routineId = t.routineId; save(); }
+};
+
+const _cxDrawTrain = drawTrain;
+drawTrain = function () {
+  _cxDrawTrain();
+  const m = $('#trainScreen'); if (!m || !TRAIN) return;
+  const e = TRAIN.ex[TRAIN.idx]; if (!e) return;
+  const card = $('.card h2', m)?.closest('.card');
+  if (card && exByName(e.name) && !$('.cx-how', card)) card.insertAdjacentHTML('beforeend', cxHowHtml(e.name));
+  if (TRAIN.cx && TRAIN.cx.boxing && !$('#cxRoundsBtn', m)) {
+    const chips = $('.chips', m);
+    if (chips) chips.insertAdjacentHTML('afterend', '<button class="btn block" id="cxRoundsBtn" style="margin-bottom:10px">🥊 Rounds con timer · ' + TRAIN.cx.boxing.rounds + ' rounds de ' + fmtDur(TRAIN.cx.boxing.work) + '</button>');
+    const b = $('#cxRoundsBtn', m); if (b) b.onclick = () => cxStartRounds({ boxing: TRAIN.cx.boxing });
+  }
+};
+
+const _cxHoy = viewHoy;
+viewHoy = function () {
+  let h = _cxHoy();
+  const card = cxPlanCardHtml('hoy');
+  if (card) {
+    const marker = '<div class="card"><div class="between"><h3>🏋️ Entrenamiento de hoy</h3>';
+    h = h.includes(marker) ? h.replace(marker, card + marker) : h + card;
+  }
+  return h;
+};
+const _cxRutinas = viewRutinas;
+viewRutinas = function () {
+  let h = _cxRutinas();
+  if (R_TAB === 'mias') {
+    const anchor = '<button class="btn primary block" data-act="routine-new"';
+    h = h.replace(anchor, cxPlanCardHtml('rutinas') + anchor);
+    S.routines.forEach(r => {
+      if (!r.cx) return;
+      const btn = '<button class="btn primary block" data-act="train-start" data-id="' + r.id + '">▶️ Entrenar ahora</button><button class="btn" data-act="routine-edit" data-id="' + r.id + '">Editar</button></div>';
+      const i = h.indexOf('data-id="' + r.id + '">▶️ Entrenar ahora');
+      if (i < 0) return;
+      const extra = '<div class="row" style="margin-top:8px"><button class="btn sm block" data-act="cx-view" data-id="' + r.id + '">📋 Ver sesión, cambiar ejercicios y progresión</button></div>';
+      const end = h.indexOf('</div>', h.indexOf('routine-edit" data-id="' + r.id, i));
+      h = h.slice(0, end + 6) + extra + h.slice(end + 6);
+    });
+  }
+  return h;
+};
+const _cxCal = calendarHtml;
+calendarHtml = function () {
+  let h = _cxCal();
+  const p = cxActivePlan(); if (!p) return h;
+  p.days.forEach(d => {
+    const re = new RegExp('(<button class="c [^"]*" data-act="cal-day" data-d="' + d.date + '">\\d+<span class="dots">)');
+    h = h.replace(re, '$1<i style="background:var(--purple)"></i>');
+  });
+  const day = p.days.find(x => x.date === SEL_DATE);
+  if (day) {
+    const marker = '<button class="btn block" data-act="goto-day"';
+    const card = '<div class="card tight cx-plan"><b>📅 Plan: ' + esc(day.label) + '</b> <span class="tag g">Sem ' + day.week + ' · ' + esc(day.tag) + '</span><div class="small muted">~' + day.routine.estMin + ' min · ~' + day.routine.estKcal + ' kcal</div><div class="row" style="margin-top:8px"><button class="btn sm primary block" data-act="cx-plan-start" data-i="' + p.days.indexOf(day) + '">▶ Entrenar</button><button class="btn sm" data-act="cx-plan-day" data-i="' + p.days.indexOf(day) + '">Ver</button></div></div>';
+    h = h.replace(marker, card + marker);
+  }
+  if (h.includes('●</span> peso')) h = h.replace('●</span> peso', '●</span> peso · <span style="color:var(--purple)">●</span> plan');
+  return h;
+};
+
+document.addEventListener('click', async (ev) => {
+  const el = ev.target.closest('[data-act^="cx-"]'); if (!el) return;
+  const a = el.dataset.act, p = cxActivePlan();
+  if (a === 'cx-plan-new') cxSheet({ mode: 'plan' });
+  if (a === 'cx-plan-view') cxPlanViewSheet();
+  if (a === 'cx-plan-day' && p) cxPlanDaySheet(p, +el.dataset.i, true);
+  if (a === 'cx-plan-start' && p) cxStartSession(p.days[+el.dataset.i].routine);
+  if (a === 'cx-view') cxSavedSheet(el.dataset.id);
+  if (a === 'cx-plan-menu' && p) {
+    const sh = openSheet('📅 Plan', '<button class="opt" data-a="view"><span class="e">📋</span>Ver plan completo</button><button class="opt" data-a="new"><span class="e">✨</span>Crear otro plan</button><button class="opt" data-a="del"><span class="e">🗑️</span>Quitar plan del calendario</button>');
+    sh.el.onclick = async (e) => {
+      const b = e.target.closest('[data-a]'); if (!b) return; sh.close();
+      if (b.dataset.a === 'view') cxPlanViewSheet();
+      if (b.dataset.a === 'new') cxSheet({ mode: 'plan' });
+      if (b.dataset.a === 'del' && await confirmBox('¿Quitar el plan del calendario? Las rutinas guardadas se quedan en Mis rutinas.', 'Quitar')) { delete S.coachPlan; save(); render(); }
+    };
+  }
+});
+
+window.FitIACoach = Object.assign(window.FitIACoach || {}, { cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds });
+
+const _cxRoutineMinutes = routineMinutes;
+routineMinutes = function (r) { if (r && r.cx) { cxRefresh(r); return r.estMin; } return _cxRoutineMinutes(r); };
+
+})();
