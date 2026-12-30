@@ -63,6 +63,7 @@ function loadFoodDB() {
   FOODB.promise = fetch('foods/manifest.json').then(r => { if (!r.ok) throw new Error('manifest'); return r.json(); }).then(m => {
     FOODB.cats = m.cats || [];
     FOODB.curatedBarcodes = m.curatedBarcodes || {};
+    FOODB.barcodeNamesFile = m.barcodeNames || null;
     FOODB.chains = m.chains || [];
     FOODB.chainOrders = {};
     return Promise.all(m.shards.map(s => fetch('foods/' + s).then(r => { if (!r.ok) throw new Error('shard'); return r.json(); })));

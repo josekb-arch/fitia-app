@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.3';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -408,7 +408,7 @@ function viewComida() {
 /* add menu */
 function foodAddMenu(meal) {
   openSheet('Agregar a ' + mealName(meal), '<div class="opt" data-act="food-photo" data-meal="' + meal + '"><span class="e">📸</span><div>Foto con IA<small>Toma o sube una foto de tu plato</small></div></div>' +
-    '<button class="opt" data-act="food-barcode" data-meal="' + meal + '"><span class="e">🏷️</span><div>Código de barras<small>Productos empacados (Open Food Facts)</small></div></button>' +
+    '<button class="opt" data-act="food-barcode" data-meal="' + meal + '"><span class="e">🏷️</span><div>Código de barras<small>Productos empacados (varias bases)</small></div></button>' +
     '<button class="opt" data-act="food-text" data-meal="' + meal + '"><span class="e">✍️</span><div>Escribir o dictar<small>Ej. "2 huevos y una tortilla" con IA</small></div></button>' +
     '<button class="opt" data-act="food-search" data-meal="' + meal + '"><span class="e">🔎</span><div>Buscar alimento<small>' + FOODS.length + ' alimentos sin conexión</small></div></button>' +
     '<button class="opt" data-act="food-manual" data-meal="' + meal + '"><span class="e">📝</span><div>Entrada manual<small>Escribe nombre y macros</small></div></button>');
@@ -744,7 +744,7 @@ function barcodeSheet(meal) {
     '<div class="grid2" style="margin-top:10px"><label class="btn scan-file">📷 Escanear desde foto<input type="file" accept="image/*" capture="environment" id="bphoto" hidden></label><button class="btn scan-file" id="bmanual">⌨️ Escribir número</button></div>' +
     '<label class="btn block scan-file" style="margin-top:8px">🖼️ Elegir imagen de la galería<input type="file" accept="image/*" id="bgallery" hidden></label>' +
     '<div id="bmanualbox"><label class="f">Escribir número</label><div class="row"><input class="inp" id="bcode" inputmode="numeric" autocomplete="off" aria-label="Escribir número del código de barras" placeholder="Ej. 7501055300075"><button class="btn primary" id="bgo">Buscar</button></div></div>' +
-    '<p class="small muted">Primero buscamos entre los productos guardados en la app, incluso sin internet. Si no aparece, consultamos Open Food Facts.</p><div id="bres"></div>',
+    '<p class="small muted">Primero buscamos entre los productos guardados en la app, incluso sin internet. Si no aparece, consultamos Open Food Facts y USDA.</p><div id="bres"></div>',
     { onClose: () => { closed = true; seq++; photoSeq++; stopScan(owner); } });
 
   const resEl = $('#bres', sh.el), msg = $('#scanmsg', sh.el);
@@ -752,15 +752,28 @@ function barcodeSheet(meal) {
     if (closed) return;
     msg.innerHTML = text ? '<div class="' + (warn ? 'note warn' : 'small muted') + '" style="margin-top:8px">' + esc(text) + '</div>' : '';
   };
-  const missing = (code, text) => {
-    resEl.innerHTML = '<div class="note warn">' + esc(text) + '<div class="small" style="margin-top:4px">Código: ' + esc(code) + '</div></div><button class="btn primary block" id="bcreate" style="margin-top:8px">＋ Crear alimento con este código</button>';
+  const missing = (code, text, prefill) => {
+    const p = prefill || {};
+    const known = p.name || p.brand;
+    resEl.innerHTML = '<div class="note warn">' + esc(text) + (known ? '<div style="margin-top:6px"><b>' + esc(bcDisplayName(p, code)) + '</b><div class="small">Fuente: ' + esc((p.sources || [p.source]).join(' + ')) + '</div></div>' : '') + '<div class="small" style="margin-top:4px">Código: ' + esc(code) + '</div></div>' +
+      '<button class="btn primary block" id="bcreate" style="margin-top:8px">' + (known ? 'Completar con los datos de la etiqueta' : '＋ Crear alimento con este código') + '</button>' +
+      '<button class="btn block" id="bretry" style="margin-top:8px">Volver a buscar</button>' + bcOffLink(code);
     $('#bcreate', sh.el).onclick = () => {
-      customFoodSheet(food => { sh.close(); portionSheet(food, CUR_MEAL); }, code);
+      customFoodSheet(food => { sh.close(); portionSheet(food, CUR_MEAL); }, code, prefill || null);
     };
+    $('#bretry', sh.el).onclick = () => lookup(code);
+  };
+  const showLocal = local => {
+    const mine = (S.customFoods || []).includes(local);
+    const source = mine ? 'Guardado en Mis alimentos' : local.online || (S.onlineFoods || []).includes(local) ? 'Guardado en la app · ' + (local.source || 'búsqueda anterior') : 'Guardado en la app · disponible sin conexión';
+    resEl.innerHTML = '<div class="card tight"><div class="row"><div class="grow"><b>' + esc(local.n) + '</b><div class="small muted">Por 100 ' + (/ml/.test(local.u || '') ? 'ml' : 'g') + ': ' + r0(local.k) + ' kcal · P ' + r1(local.p) + ' · C ' + r1(local.cb) + ' · G ' + r1(local.f) + '</div><div class="small muted" style="margin-top:4px">' + esc(source) + '</div></div></div><div class="row" style="margin-top:10px"><button class="btn primary block" id="badd">Elegir porción</button></div></div>';
+    $('#badd', sh.el).onclick = () => portionSheet(local, CUR_MEAL);
   };
   const lookup = async (input, format) => {
     if (closed) return;
-    const raw = String(input ?? '').trim();
+    let raw = String(input ?? '').trim().replace(/[\u200B-\u200D\uFEFF]/g, '');
+    const gs1 = raw.match(/^(?:\(01\)|01)(\d{14})(?:\(.*\)|(?:10|11|13|15|17|21|30|37).*|$)/);
+    if (gs1 && (raw.startsWith('(01)') || raw.length >= 18)) raw = gs1[1];
     let code = /^[\d\s-]+$/.test(raw) ? raw.replace(/\D/g, '') : raw;
     if (!code || (format !== 'code_128' && code.length < 6) || code.length > 100) { toast('Código no válido'); return; }
     stopScan(owner);
@@ -769,7 +782,7 @@ function barcodeSheet(meal) {
     status('');
     const current = () => !closed && my === seq;
     $('#bcode', sh.el).value = code;
-    resEl.innerHTML = '<div class="empty"><span class="spinner" style="border-top-color:var(--acc)"></span> Buscando…</div>';
+    resEl.innerHTML = '<div class="empty" role="status"><span class="spinner" style="border-top-color:var(--acc)"></span> Buscando en la app…</div>';
     const upcExpanded = format === 'upc_e' ? expandUPCE(code) : null;
     try {
       let local = await offlineBarcodeFood(code);
@@ -787,30 +800,35 @@ function barcodeSheet(meal) {
           if (local) code = manualExpanded;
         }
       }
-      if (local) {
-        resEl.innerHTML = '<div class="card tight"><div class="row"><div class="grow"><b>' + esc(local.n) + '</b><div class="small muted">Guardado en la app · Por 100 ' + (/ml/.test(local.u || '') ? 'ml' : 'g') + ': ' + r0(local.k) + ' kcal · P ' + r1(local.p) + ' · C ' + r1(local.cb) + ' · G ' + r1(local.f) + '</div></div></div><div class="row" style="margin-top:10px"><button class="btn primary block" id="badd">Elegir porción</button></div></div>';
-        $('#badd', sh.el).onclick = () => portionSheet(local, CUR_MEAL);
+      if (local) { showLocal(local); return; }
+      const onlineCode = upcExpanded || code;
+      const knownLocal = await offlineBarcodeName(onlineCode);
+      if (!current()) return;
+      const localPartial = () => knownLocal ? mergeBarcodeResults([knownLocal]) : null;
+      if (!isOnline()) {
+        missing(onlineCode, knownLocal ? 'Sin conexión: encontramos el nombre guardado en la app, pero faltan los datos nutrimentales. Puedes completarlos con la etiqueta.' : 'Sin conexión: ese código no está guardado en la app. Puedes crear el alimento o volver a buscarlo cuando tengas internet.', localPartial());
         return;
       }
-      if (!isOnline()) { missing(code, 'Sin conexión: ese código no está guardado en la app. Puedes crear el alimento o volver a buscarlo cuando tengas internet.'); return; }
-      let onlineCode = upcExpanded || code;
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
-      let j;
-      try {
-        const r = await fetch('https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(onlineCode) + '.json?fields=product_name,product_name_es,brands,serving_size,serving_quantity,nutriments,image_front_small_url', controller ? { signal: controller.signal } : {});
-        if (r.status === 404) j = { status: 0 };
-        else { if (!r.ok) throw new Error('Open Food Facts ' + r.status); j = await r.json(); }
-      } finally { if (timer) clearTimeout(timer); }
+      resEl.innerHTML = '<div class="empty" role="status"><span class="spinner" style="border-top-color:var(--acc)"></span> Buscando en 3 bases…<div class="small muted" style="margin-top:6px">Open Food Facts, búsqueda de Open Food Facts y USDA FoodData Central</div></div>';
+      const r = await onlineBarcodeLookup(onlineCode, 6000);
       if (!current()) return;
-      if (!j.product || j.status === 0) { missing(code, 'No encontramos ese producto en Open Food Facts. Puedes crear el alimento con los datos de su etiqueta.'); return; }
-      const nu = j.product.nutriments || {};
-      if (nu['energy-kcal_100g'] == null && nu['energy_100g'] == null) { missing(onlineCode, 'Encontramos el producto, pero Open Food Facts no tiene sus calorías. Puedes crearlo con los datos de su etiqueta.'); return; }
-      showBarcodeProduct(j.product, onlineCode, sh);
+      let p = r.product;
+      if (knownLocal) p = mergeBarcodeResults((p ? [{ ...p, priority: 0 }] : []).concat([knownLocal]));
+      if (p && bcComplete(p)) { showBarcodeFood(p, onlineCode, sh); return; }
+      if (p) {
+        missing(onlineCode, 'Encontramos el producto, pero faltan datos nutrimentales. Solo escribe los valores de su etiqueta.', p);
+        return;
+      }
+      if (!isOnline() || r.failures || r.timedOut) {
+        missing(onlineCode, !isOnline() ? 'Se perdió la conexión. Puedes crear el alimento o volver a buscarlo cuando tengas internet.' : 'No encontramos el producto y alguna de las bases no respondió a tiempo. Intenta de nuevo o créalo con los datos de su etiqueta.');
+      } else {
+        missing(onlineCode, 'No encontramos ese producto en Open Food Facts ni en USDA. Puedes crear el alimento con los datos de su etiqueta.');
+      }
     } catch (e) {
-      if (current()) missing(code, 'No se pudo consultar Open Food Facts. Intenta de nuevo o crea el alimento manualmente.');
+      if (current()) missing(code, 'No se pudieron consultar las bases de alimentos. Intenta de nuevo o crea el alimento manualmente.');
     }
   };
+
   const detected = (d) => {
     if (!d || closed) return;
     try { beep(1200, 100); } catch (e) { }
@@ -924,16 +942,32 @@ function barcodeSheet(meal) {
   };
   nativeBarcodeDetector().then(native => { if (!native && !closed) loadZXing().catch(() => {}); });
 }
-function showBarcodeProduct(p, code, sh) {
-  const n = p.nutriments || {};
-  const name = (p.product_name_es || p.product_name || 'Producto ' + code) + (p.brands ? ' · ' + p.brands.split(',')[0] : '');
-  const per = { k: num(n['energy-kcal_100g'], num(n['energy_100g']) / 4.184), p: num(n.proteins_100g), cb: num(n.carbohydrates_100g), f: num(n.fat_100g), fi: num(n.fiber_100g), az: num(n.sugars_100g), na: n.sodium_100g != null ? num(n.sodium_100g) * 1000 : num(n.salt_100g) * 400 };
-  const servG = num(p.serving_quantity) || 100;
-  const food = { n: name, c: 'Código', u: p.serving_size ? '1 porción (' + p.serving_size + ')' : '100 g', g: servG, ...per, custom: true, barcode: code };
-  $('#bres', sh.el).innerHTML = '<div class="card tight"><div class="row">' + (p.image_front_small_url ? '<img class="thumb" src="' + esc(p.image_front_small_url) + '" alt="">' : '') + '<div class="grow"><b>' + esc(name) + '</b><div class="small muted">Por 100 g: ' + r0(per.k) + ' kcal · P ' + r1(per.p) + ' · C ' + r1(per.cb) + ' · G ' + r1(per.f) + '</div></div></div><div class="row" style="margin-top:10px"><button class="btn primary block" id="badd">Elegir porción</button><button class="btn" id="bsave">Guardar en Míos</button></div></div>';
+function showBarcodeFood(p, code, sh) {
+  const name = bcDisplayName(p, code);
+  const round = v => v == null ? 0 : Math.round(v * 10) / 10;
+  const unit = p.liquid ? 'ml' : 'g';
+  const g = p.g || 100;
+  const food = {
+    n: name, c: 'Código', u: p.g ? '1 porción (' + r1(g) + ' ' + unit + ')' : '100 ' + unit, g,
+    k: round(p.k), p: round(p.p), cb: round(p.cb), f: round(p.f),
+    fi: p.fi == null ? null : round(p.fi), az: p.az == null ? null : round(p.az), na: p.na == null ? null : round(p.na),
+    custom: true, barcode: code, source: (p.sources || [p.source]).join(' + ')
+  };
+  if (p.brand) food.brand = p.brand;
+  cacheBarcodeFood(food);
+  $('#bres', sh.el).innerHTML = '<div class="card tight"><div class="row">' + (p.image ? '<img class="thumb" src="' + esc(p.image) + '" alt="">' : '') + '<div class="grow"><b>' + esc(name) + '</b><div class="small muted">Por 100 ' + unit + ': ' + r0(food.k) + ' kcal · P ' + r1(food.p) + ' · C ' + r1(food.cb) + ' · G ' + r1(food.f) + '</div><div class="small muted" style="margin-top:4px">Fuente: ' + esc(food.source) + '</div></div></div><div class="row" style="margin-top:10px"><button class="btn primary block" id="badd">Elegir porción</button><button class="btn" id="bsave">Guardar en Míos</button></div></div>';
   $('#badd', sh.el).onclick = () => portionSheet(food, CUR_MEAL);
-  $('#bsave', sh.el).onclick = () => { if (!S.customFoods.some(f => f.n === food.n)) S.customFoods.push(food); save(); toast('Guardado en Mis alimentos'); };
+  $('#bsave', sh.el).onclick = () => {
+    const existing = S.customFoods.find(f => f.n === food.n);
+    if (!existing) S.customFoods.push({ ...food });
+    else if (!existing.barcode) existing.barcode = code;
+    else if (barcodeKey(existing.barcode) !== barcodeKey(code)) {
+      existing.barcodes = [...new Set((existing.barcodes || [existing.barcode]).concat(code))];
+    }
+    save(); toast('Guardado en Mis alimentos');
+  };
 }
+
 /* ---------- mis alimentos / recetas ---------- */
 function myFoodsSheet() {
   const sh = openSheet('Mis alimentos y recetas', '<div class="row"><button class="btn primary block" id="newfood">＋ Alimento propio</button><button class="btn block" id="newrecipe">＋ Receta</button></div><div class="section-title"><h2>⭐ Favoritos</h2></div><div class="list" id="favs"></div><div class="section-title"><h2>Propios y recetas</h2></div><div class="list" id="mine"></div>');
@@ -955,19 +989,41 @@ function myFoodsSheet() {
   $('#newrecipe', sh.el).onclick = () => recipeSheet(draw);
   draw();
 }
-function customFoodSheet(done, barcode) {
-  const sh = openSheet('Alimento propio', '' + (barcode ? '<div class="note">Código de barras: <b>' + esc(barcode) + '</b>. La próxima vez que lo escanees, lo encontrarás aquí.</div>' : '') + '<label class="f">Nombre</label><input class="inp" id="cn"><div class="grid2"><div><label class="f">Porción</label><input class="inp" id="cu" value="1 porción"></div><div><label class="f">Gramos de la porción</label><input class="inp" id="cg" type="number" value="100"></div></div><div class="grid2"><div><label class="f">Calorías</label><input class="inp" id="ck" type="number"></div><div><label class="f">Proteína (g)</label><input class="inp" id="cp" type="number"></div><div><label class="f">Carbs (g)</label><input class="inp" id="cc" type="number"></div><div><label class="f">Grasa (g)</label><input class="inp" id="cf" type="number"></div><div><label class="f">Fibra (g)</label><input class="inp" id="cfi" type="number"></div><div><label class="f">Azúcar (g)</label><input class="inp" id="caz" type="number"></div><div><label class="f">Sodio (mg)</label><input class="inp" id="cna" type="number"></div></div><p class="small muted">Escribe los valores de UNA porción.</p>', { footer: '<button class="btn primary block" id="cok">Guardar</button>' });
+function customFoodSheet(done, barcode, prefill) {
+  const pf = prefill || {};
+  const pg = pf.g > 0 ? r1(pf.g) : 100;
+  const liquid = !!pf.liquid;
+  const unit = liquid ? 'ml' : 'g';
+  const val = field => prefill && pf[field] != null ? String(r1(pf[field] * pg / 100)) : '';
+  const known = !!(pf.name || pf.brand);
+  const portion = pf.g ? '1 porción (' + pg + ' ' + unit + ')' : prefill ? '100 ' + unit : '1 porción';
+  const sh = openSheet('Alimento propio', '' + (barcode ? '<div class="note">Código de barras: <b>' + esc(barcode) + '</b>. La próxima vez que lo escanees, lo encontrarás aquí.</div>' : '') +
+    '<label class="f">Nombre</label><input class="inp" id="cn" value="' + esc(pf.name || pf.brand || '') + '">' +
+    '<label class="f">Marca (opcional)</label><input class="inp" id="cbrand" value="' + esc(pf.brand || '') + '">' +
+    (!barcode ? '<label class="f">Código de barras (opcional)</label><input class="inp" id="cbarcode" inputmode="numeric" autocomplete="off">' : '') +
+    '<div class="grid2"><div><label class="f">Porción</label><input class="inp" id="cu" value="' + esc(portion) + '"></div><div><label class="f">Gramos de la porción</label><input class="inp" id="cg" type="number" step="any" min="0" value="' + pg + '"></div></div>' +
+    '<div class="grid2"><div><label class="f">Calorías</label><input class="inp" id="ck" type="number" step="any" min="0" value="' + val('k') + '"></div><div><label class="f">Proteína (g)</label><input class="inp" id="cp" type="number" step="any" min="0" value="' + val('p') + '"></div><div><label class="f">Carbs (g)</label><input class="inp" id="cc" type="number" step="any" min="0" value="' + val('cb') + '"></div><div><label class="f">Grasa (g)</label><input class="inp" id="cf" type="number" step="any" min="0" value="' + val('f') + '"></div><div><label class="f">Fibra (g)</label><input class="inp" id="cfi" type="number" step="any" min="0" value="' + val('fi') + '"></div><div><label class="f">Azúcar (g)</label><input class="inp" id="caz" type="number" step="any" min="0" value="' + val('az') + '"></div><div><label class="f">Sodio (mg)</label><input class="inp" id="cna" type="number" step="any" min="0" value="' + val('na') + '"></div></div>' +
+    '<p class="small muted">Escribe los valores de UNA porción.</p>' + bcOffLink(barcode), { footer: '<button class="btn primary block" id="cok">Guardar</button>' });
   $('#cok', sh.el).onclick = () => {
-    const n = $('#cn', sh.el).value.trim(); if (!n) { toast('Escribe un nombre'); return; }
+    const baseName = $('#cn', sh.el).value.trim(); if (!baseName) { toast('Escribe un nombre'); return; }
+    const brand = $('#cbrand', sh.el).value.trim();
+    const n = brand && !norm(baseName).includes(norm(brand)) ? baseName + ' · ' + brand : baseName;
+    let savedCode = barcode ? String(barcode) : $('#cbarcode', sh.el).value.trim();
+    if (savedCode && /^[\d\s-]+$/.test(savedCode)) savedCode = savedCode.replace(/\D/g, '');
+    if (savedCode && (!barcode) && !/^\d{6,14}$/.test(savedCode)) { toast('Código de barras no válido'); return; }
     const g = num($('#cg', sh.el).value, 100) || 100; const k = 100 / g;
     let kcal = num($('#ck', sh.el).value); const p = num($('#cp', sh.el).value), c = num($('#cc', sh.el).value), f = num($('#cf', sh.el).value);
+    if (known && ['#ck', '#cp', '#cc', '#cf'].every(id => $(id, sh.el).value.trim() === '')) { toast('Escribe las calorías o los macronutrientes de la etiqueta'); return; }
     if (!kcal) kcal = p * 4 + c * 4 + f * 9;
-    const food = { n, c: 'Míos', u: $('#cu', sh.el).value.trim() || '1 porción', g, k: kcal * k, p: p * k, cb: c * k, f: f * k, fi: num($('#cfi', sh.el).value) * k, az: num($('#caz', sh.el).value) * k, na: num($('#cna', sh.el).value) * k, custom: true };
-    if (barcode) food.barcode = String(barcode);
+    let u = $('#cu', sh.el).value.trim() || '1 porción';
+    const food = { n, c: 'Míos', u, g, k: kcal * k, p: p * k, cb: c * k, f: f * k, fi: num($('#cfi', sh.el).value) * k, az: num($('#caz', sh.el).value) * k, na: num($('#cna', sh.el).value) * k, custom: true };
+    if (savedCode) food.barcode = savedCode;
+    if (brand) food.brand = brand;
     S.customFoods.push(food);
     save(); sh.close(); done && done(food); toast('Alimento guardado');
   };
 }
+
 function recipeSheet(done) {
   const ing = [];
   const sh = openSheet('Nueva receta', '<label class="f">Nombre de la receta</label><input class="inp" id="rn" placeholder="Ej. Licuado de proteína"><label class="f">Buscar ingrediente</label><input class="inp" id="rq" placeholder="Ej. plátano"><div class="list" id="rres"></div><div class="section-title"><h2>Ingredientes</h2></div><div class="list" id="ring"></div><div class="grid2"><div><label class="f">Porciones que rinde</label><input class="inp" id="rserv" type="number" value="1" min="1"></div></div><div class="card" id="rtot" style="margin-top:12px"></div>', { footer: '<button class="btn primary block" id="rok">Guardar receta</button>' });
@@ -2498,6 +2554,7 @@ function openSettings() {
     '<div class="between" style="margin-top:12px"><b>🗣️ Voz (combos y avisos)</b><button class="switch ' + (st.voice ? 'on' : '') + '" id="swVoice"></button></div>' +
     '<hr class="sep"><h3>👤 Perfil</h3><button class="btn block" data-act="open-profile" style="margin-top:8px">Editar perfil y objetivo</button>' +
     '<hr class="sep"><h3>✨ Clave de OpenAI (IA)</h3><input class="inp" id="apikey" type="password" placeholder="sk-…" value="' + esc(getKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="keySave">Guardar clave</button><button class="btn" id="keyTest">Probar</button><button class="btn danger" id="keyDel">Quitar</button></div><p class="small muted">La clave se guarda solo en este dispositivo (localStorage) y se envía únicamente a OpenAI. No se comparte con nadie más. Sin clave, todo lo demás funciona igual.</p><div id="keyOut"></div>' +
+    '<hr class="sep"><h3>🏷️ Clave de USDA FoodData Central (opcional)</h3><input class="inp" id="fdckey" type="password" placeholder="Clave gratuita de USDA" value="' + esc(getFdcKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="fdcSave">Guardar clave</button><button class="btn danger" id="fdcDel">Quitar</button></div><p class="small muted">Sin clave propia se usa la clave de demostración. Puedes pedir una gratis en <a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">USDA FoodData Central</a>. Se guarda solo en este dispositivo.</p>' +
     '<hr class="sep"><h3>🔔 Recordatorios</h3><div class="between" style="margin-top:8px"><span>Activar recordatorios</span><button class="switch ' + (rm.on ? 'on' : '') + '" id="swRem"></button></div>' +
     '<div class="grid3"><div><label class="f">Desayuno</label><input class="inp" type="time" data-rem="0" value="' + rm.comida[0] + '"></div><div><label class="f">Comida</label><input class="inp" type="time" data-rem="1" value="' + rm.comida[1] + '"></div><div><label class="f">Cena</label><input class="inp" type="time" data-rem="2" value="' + rm.comida[2] + '"></div></div>' +
     '<div class="between" style="margin-top:10px"><span>💧 Recordar agua cada</span><select class="inp" id="remAgua" style="width:auto"><option value="1">1 h</option><option value="2">2 h</option><option value="3">3 h</option></select></div>' +
@@ -2512,6 +2569,8 @@ function openSettings() {
   $('#swSound', sh.el).onclick = (e) => { st.sound = !st.sound; save(); e.currentTarget.classList.toggle('on', st.sound); };
   $('#swVoice', sh.el).onclick = (e) => { st.voice = !st.voice; save(); e.currentTarget.classList.toggle('on', st.voice); };
   $('#keySave', sh.el).onclick = () => { const k = $('#apikey', sh.el).value.trim(); localStorage.setItem(LS_APIKEY, k); toast(k ? 'Clave guardada' : 'Clave vacía'); };
+  $('#fdcSave', sh.el).onclick = () => { const k = $('#fdckey', sh.el).value.trim(); try { if (k) localStorage.setItem(LS_FDC, k); else localStorage.removeItem(LS_FDC); bcMemory.clear(); toast(k ? 'Clave de USDA guardada' : 'Se usará la clave de demostración'); } catch (e) { toast('No se pudo guardar la clave'); } };
+  $('#fdcDel', sh.el).onclick = () => { try { localStorage.removeItem(LS_FDC); } catch (e) { } bcMemory.clear(); $('#fdckey', sh.el).value = ''; toast('Clave de USDA eliminada'); };
   $('#keyDel', sh.el).onclick = () => { localStorage.removeItem(LS_APIKEY); $('#apikey', sh.el).value = ''; toast('Clave eliminada'); };
   $('#keyTest', sh.el).onclick = async () => {
     localStorage.setItem(LS_APIKEY, $('#apikey', sh.el).value.trim());
@@ -2531,7 +2590,7 @@ function openSettings() {
   $$('[data-rem]', sh.el).forEach(i => i.onchange = () => { rm.comida[+i.dataset.rem] = i.value; save(); });
   $('#remAgua', sh.el).onchange = (e) => { rm.aguaCada = num(e.target.value, 2); save(); };
   $('#remTrain', sh.el).onchange = (e) => { rm.entrenar = e.target.value; save(); };
-  $('#delAll', sh.el).onclick = async () => { if (await confirmBox('¿Borrar todos tus datos de FitIA? Esto no se puede deshacer. Exporta antes si quieres guardarlos.', 'Borrar todo')) { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_APIKEY); clearTimeout(mirrorTimer); mirrorTimer = null; await flushMirror().catch(() => {}); try { await LOCAL_MIRROR.run('readwrite', null); } catch (e) { } try { await IDB.clear(); } catch (e) { } S = DEFAULTS(); await LOCAL_MIRROR.run('readwrite', null).catch(() => {}); closeAllSheets(); render(); toast('Datos borrados'); } };
+  $('#delAll', sh.el).onclick = async () => { if (await confirmBox('¿Borrar todos tus datos de FitIA? Esto no se puede deshacer. Exporta antes si quieres guardarlos.', 'Borrar todo')) { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_APIKEY); localStorage.removeItem(LS_FDC); clearTimeout(mirrorTimer); mirrorTimer = null; await flushMirror().catch(() => {}); try { await LOCAL_MIRROR.run('readwrite', null); } catch (e) { } try { await IDB.clear(); } catch (e) { } S = DEFAULTS(); await LOCAL_MIRROR.run('readwrite', null).catch(() => {}); closeAllSheets(); render(); toast('Datos borrados'); } };
 }
 function downloadBlob(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -3377,7 +3436,7 @@ async function exportData(mode = 'share') {
     const now = Date.now();
     const data = copyData(S);
     // La clave se guarda por separado; nunca debe formar parte del respaldo.
-    ['apiKey','apikey','openaiKey','key','fitia_openai_key'].forEach(k => { delete data[k]; });
+    ['apiKey','apikey','openaiKey','key','fitia_openai_key','fitia_fdc_key'].forEach(k => { delete data[k]; });
     const payload = { app:'FitIA', version:APP_VERSION, exported:new Date(now).toISOString(), data, photosIncluded:include, photos };
     const name = 'fitia-respaldo-' + dkey() + '.json';
     const blob = new Blob([JSON.stringify(payload)], { type:'application/json' });
