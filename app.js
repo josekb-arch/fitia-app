@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.4.5';
+const APP_VERSION = '1.5.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -63,8 +63,8 @@ function save() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(S)); }
   catch (e) { toast('No se pudo guardar: almacenamiento lleno'); }
   if (typeof scheduleMirror === 'function') scheduleMirror();
+  if (typeof cloudMarkChanged === 'function') { cloudMarkLocalTime(); cloudMarkChanged(); }
 }
-const getKey = () => { try { return localStorage.getItem(LS_APIKEY) || ''; } catch (e) { return ''; } };
 
 /* ---------- IndexedDB (fotos) ---------- */
 const IDB = {
@@ -567,34 +567,116 @@ function saveCustomFromEntry(o) {
   S.customFoods.push({ n: o.name, c: 'Míos', u: o.portion || '1 porción', g: 100, k: o.kcal, p: o.p, cb: o.c, f: o.f, fi: o.fi, az: o.az, na: o.na, custom: true, perPortion: true });
 }
 
-/* ===================== IA (OpenAI) ===================== */
-const AI_MODEL = 'gpt-4o-mini';
-async function aiChat(messages, opts = {}) {
-  const key = getKey();
-  if (!key) { const err = new Error('nokey'); err.code = 'nokey'; throw err; }
-  if (!isOnline()) { const err = new Error('offline'); err.code = 'offline'; throw err; }
+/* ===================== IA: adaptador Gemini / OpenAI ===================== */
+const LS_GEMINI_KEY = 'fitia_gemini_key';
+const LS_AI_PROVIDER = 'fitia_ai_provider';
+// gemini-2.0-flash ya fue apagado por Google; estos modelos Flash tienen nivel gratuito (docs de dic 2026).
+const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+const getOpenAIKey = () => lsGet(LS_APIKEY);
+const getGeminiKey = () => lsGet(LS_GEMINI_KEY);
+// Por defecto Gemini. Si alguien ya usaba su clave de OpenAI antes de esta versión, se respeta OpenAI.
+function getProvider() {
+  const p = lsGet(LS_AI_PROVIDER);
+  if (p === 'gemini' || p === 'openai') return p;
+  return getOpenAIKey() && !getGeminiKey() ? 'openai' : 'gemini';
+}
+const providerName = (p = getProvider()) => p === 'openai' ? 'OpenAI' : 'Gemini';
+const getKey = () => getProvider() === 'openai' ? getOpenAIKey() : getGeminiKey();
+
+function aiFail(code, status, message) { const err = new Error(message || code); err.code = code; if (status) err.status = status; return err; }
+
+async function openaiChat(messages, opts, key) {
   const body = { model: AI_MODEL, messages, temperature: opts.temperature ?? 0.4 };
   if (opts.json) body.response_format = { type: 'json_object' };
   let res;
   try {
     res = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key }, body: JSON.stringify(body) });
-  } catch (e) { const err = new Error('network'); err.code = 'network'; throw err; }
-  if (!res.ok) {
-    const err = new Error('http ' + res.status); err.code = res.status === 401 ? 'badkey' : res.status === 429 ? 'quota' : 'http'; err.status = res.status; throw err;
-  }
+  } catch (e) { throw aiFail('network'); }
+  if (!res.ok) throw aiFail(res.status === 401 ? 'badkey' : res.status === 429 ? 'quota' : 'http', res.status);
   const j = await res.json();
   return j.choices?.[0]?.message?.content || '';
 }
+
+// Convierte los mensajes estilo OpenAI al formato de Gemini (contents + systemInstruction, imágenes como inline_data).
+function toGeminiBody(messages, opts) {
+  const sys = [], contents = [];
+  for (const m of messages) {
+    const parts = [];
+    if (typeof m.content === 'string') parts.push({ text: m.content });
+    else if (Array.isArray(m.content)) {
+      for (const c of m.content) {
+        if (c.type === 'text') parts.push({ text: c.text });
+        else if (c.type === 'image_url') {
+          const url = typeof c.image_url === 'string' ? c.image_url : c.image_url?.url || '';
+          const mm = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+          if (mm) parts.push({ inline_data: { mime_type: mm[1], data: mm[2] } });
+        }
+      }
+    }
+    if (!parts.length) continue;
+    if (m.role === 'system') { sys.push(...parts); continue; }
+    const role = m.role === 'assistant' ? 'model' : 'user';
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) last.parts.push(...parts); else contents.push({ role, parts });
+  }
+  if (!contents.length) contents.push({ role: 'user', parts: [{ text: 'Hola' }] });
+  const body = { contents, generationConfig: { temperature: opts.temperature ?? 0.4 } };
+  if (sys.length) body.systemInstruction = { parts: sys };
+  if (opts.json) {
+    body.generationConfig.responseMimeType = 'application/json';
+    if (opts.schema) body.generationConfig.responseJsonSchema = opts.schema;
+  }
+  return body;
+}
+
+async function geminiChat(messages, opts, key) {
+  const body = JSON.stringify(toGeminiBody(messages, opts));
+  let lastErr = null;
+  for (const model of GEMINI_MODELS) {
+    let res;
+    try {
+      res = await fetch(GEMINI_BASE + model + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body });
+    } catch (e) { throw aiFail('network'); }
+    if (res.ok) {
+      const j = await res.json();
+      const cand = j.candidates?.[0];
+      const txt = (cand?.content?.parts || []).filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('');
+      if (!txt) throw aiFail(j.promptFeedback?.blockReason || cand?.finishReason === 'SAFETY' ? 'blocked' : 'empty');
+      return txt;
+    }
+    let detail = '';
+    try { const ej = await res.json(); detail = (ej.error?.status || '') + ' ' + (ej.error?.message || ''); } catch (e) { }
+    if (res.status === 404) { lastErr = aiFail('model', 404); continue; } // prueba el siguiente modelo
+    if (res.status === 429) throw aiFail('quota', 429);
+    if (res.status === 401 || res.status === 403 || /API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(detail)) throw aiFail('badkey', res.status);
+    if (res.status === 400 && /quota|RESOURCE_EXHAUSTED/i.test(detail)) throw aiFail('quota', 400);
+    throw aiFail('http', res.status);
+  }
+  throw lastErr || aiFail('model', 404);
+}
+
+async function aiChat(messages, opts = {}) {
+  const key = getKey();
+  if (!key) throw aiFail('nokey');
+  if (!isOnline()) throw aiFail('offline');
+  return getProvider() === 'openai' ? openaiChat(messages, opts, key) : geminiChat(messages, opts, key);
+}
 function aiErrorMsg(e) {
-  if (e.code === 'nokey') return 'Para usar la IA agrega tu clave de OpenAI en Ajustes ⚙️. Mientras tanto puedes registrar a mano o buscar en la base de alimentos.';
+  const p = providerName();
+  if (e.code === 'nokey') return 'Para usar la IA agrega tu clave gratis de ' + p + ' en Ajustes ⚙️. Mientras tanto puedes registrar a mano o buscar en la base de alimentos.';
   if (e.code === 'offline') return 'Estás sin conexión. La IA necesita internet; puedes registrar a mano o buscar en la base de alimentos.';
-  if (e.code === 'badkey') return 'La clave de OpenAI no es válida. Revísala en Ajustes ⚙️.';
-  if (e.code === 'quota') return 'OpenAI rechazó la solicitud por límite de uso o saldo. Revisa tu cuenta de OpenAI.';
-  if (e.code === 'network') return 'No se pudo conectar con OpenAI. Revisa tu internet e intenta de nuevo.';
+  if (e.code === 'badkey') return 'La clave de ' + p + ' no es válida o no tiene permiso. Revísala en Ajustes ⚙️.';
+  if (e.code === 'quota') return p === 'Gemini' ? 'Gemini llegó a su límite gratuito por ahora. Espera un minuto (o hasta mañana) e intenta de nuevo.' : 'OpenAI rechazó la solicitud por límite de uso o saldo. Revisa tu cuenta de OpenAI.';
+  if (e.code === 'network') return 'No se pudo conectar con ' + p + '. Revisa tu internet e intenta de nuevo.';
+  if (e.code === 'model') return 'El modelo de Gemini no está disponible ahora. Intenta más tarde o cambia de proveedor en Ajustes ⚙️.';
+  if (e.code === 'blocked') return 'La IA no pudo analizar esto. Prueba con otra foto o descríbelo con palabras.';
+  if (e.code === 'empty') return 'La IA no devolvió respuesta. Intenta de nuevo.';
   return 'La IA no respondió bien (' + (e.status || e.message) + '). Intenta de nuevo.';
 }
 function aiNotice() {
-  if (!getKey()) return '<div class="note warn" style="margin-bottom:10px">Sin clave de IA: agrégala en Ajustes ⚙️ para usar esta función. <button class="link" data-act="open-settings">Abrir Ajustes</button></div>';
+  if (!getKey()) return '<div class="note warn" style="margin-bottom:10px">Sin clave de IA: agrega tu clave gratis de ' + providerName() + ' en Ajustes ⚙️ para usar esta función. <button class="link" data-act="open-settings">Abrir Ajustes</button></div>';
   if (!isOnline()) return '<div class="note warn" style="margin-bottom:10px">Sin conexión: la IA necesita internet.</div>';
   return '';
 }
@@ -611,6 +693,7 @@ const SAFETY_SYS = 'Eres un coach de fitness y nutrición amable que habla en es
 
 /* ---------- texto / foto con IA ---------- */
 const FOOD_JSON_INSTR = 'Identifica cada alimento con su porción estimada y calcula calorías (kcal), proteína (p), carbohidratos (c), grasa (f), fibra (fi), azúcar (az) en gramos y sodio (na) en mg. Responde SOLO JSON con este formato: {"items":[{"nombre":"...","porcion":"ej. 2 piezas (100 g)","gramos":100,"kcal":0,"p":0,"c":0,"f":0,"fi":0,"az":0,"na":0}],"nota":"comentario breve opcional"}. Usa valores aproximados realistas.';
+const FOOD_SCHEMA = { type: 'object', properties: { items: { type: 'array', items: { type: 'object', properties: { nombre: { type: 'string' }, porcion: { type: 'string' }, gramos: { type: 'number' }, kcal: { type: 'number' }, p: { type: 'number' }, c: { type: 'number' }, f: { type: 'number' }, fi: { type: 'number' }, az: { type: 'number' }, na: { type: 'number' } }, required: ['nombre', 'kcal'] } }, nota: { type: 'string' } }, required: ['items'] };
 function foodTextSheet(meal) {
   CUR_MEAL = meal || CUR_MEAL;
   const sh = openSheet('Escribir comida', aiNotice() + '<label class="f">¿Qué comiste?</label><div class="chatbar"><textarea class="inp" id="tx" placeholder="Ej. 2 huevos revueltos, una tortilla y un vaso de leche"></textarea>' + (canVoice() ? '<button class="icon-btn" id="mic" aria-label="Dictar">🎙️</button>' : '') + '</div><label class="f">Comida</label><select class="inp" id="txm">' + MEALS.map(m => '<option value="' + m[0] + '"' + (m[0] === CUR_MEAL ? ' selected' : '') + '>' + m[1] + '</option>').join('') + '</select><div id="txout" style="margin-top:12px"></div>',
@@ -621,7 +704,7 @@ function foodTextSheet(meal) {
     const text = $('#tx', sh.el).value.trim(); if (!text) { toast('Escribe qué comiste'); return; }
     const m = $('#txm', sh.el).value; const btn = $('#txgo', sh.el); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Analizando…';
     try {
-      const out = await aiChat([{ role: 'system', content: 'Eres un nutriólogo que estima valores nutrimentales de comida, incluyendo comida mexicana. ' + FOOD_JSON_INSTR }, { role: 'user', content: text }], { json: true, temperature: 0.2 });
+      const out = await aiChat([{ role: 'system', content: 'Eres un nutriólogo que estima valores nutrimentales de comida, incluyendo comida mexicana. ' + FOOD_JSON_INSTR }, { role: 'user', content: text }], { json: true, temperature: 0.2, schema: FOOD_SCHEMA });
       reviewAIItems(parseJSON(out), m, sh);
     } catch (e) { $('#txout', sh.el).innerHTML = '<div class="note warn">' + esc(aiErrorMsg(e)) + '</div>'; }
     btn.disabled = false; btn.innerHTML = '✨ Analizar con IA';
@@ -638,7 +721,7 @@ function foodPhotoSheet(meal) {
     if (!dataUrl) return; const btn = $('#phgo', sh.el); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Analizando…';
     try {
       const note = $('#phnote', sh.el).value.trim();
-      const out = await aiChat([{ role: 'system', content: 'Eres un nutriólogo que estima porciones y valores nutrimentales a partir de fotos de comida, incluyendo comida mexicana. ' + FOOD_JSON_INSTR }, { role: 'user', content: [{ type: 'text', text: 'Analiza esta comida.' + (note ? ' Detalles: ' + note : '') }, { type: 'image_url', image_url: { url: dataUrl, detail: 'low' } }] }], { json: true, temperature: 0.2 });
+      const out = await aiChat([{ role: 'system', content: 'Eres un nutriólogo que estima porciones y valores nutrimentales a partir de fotos de comida, incluyendo comida mexicana. ' + FOOD_JSON_INSTR }, { role: 'user', content: [{ type: 'text', text: 'Analiza esta comida.' + (note ? ' Detalles: ' + note : '') }, { type: 'image_url', image_url: { url: dataUrl, detail: 'low' } }] }], { json: true, temperature: 0.2, schema: FOOD_SCHEMA });
       reviewAIItems(parseJSON(out), $('#phm', sh.el).value, sh);
     } catch (e) { $('#phout', sh.el).innerHTML = '<div class="note warn">' + esc(aiErrorMsg(e)) + '</div>'; }
     btn.disabled = false; btn.innerHTML = '✨ Analizar foto';
@@ -2685,7 +2768,11 @@ function openSettings() {
     '<div class="between" style="margin-top:12px"><b>🗣️ Voz (combos y avisos)</b><button class="switch ' + (st.voice ? 'on' : '') + '" id="swVoice"></button></div>' +
     '<hr class="sep"><h3>👤 Perfil</h3><button class="btn block" data-act="open-profile" style="margin-top:8px">Editar perfil y objetivo</button>' +
     limSettingsHtml() +
-    '<hr class="sep"><h3>✨ Clave de OpenAI (IA)</h3><input class="inp" id="apikey" type="password" placeholder="sk-…" value="' + esc(getKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="keySave">Guardar clave</button><button class="btn" id="keyTest">Probar</button><button class="btn danger" id="keyDel">Quitar</button></div><p class="small muted">La clave se guarda solo en este dispositivo (localStorage) y se envía únicamente a OpenAI. No se comparte con nadie más. Sin clave, todo lo demás funciona igual.</p><div id="keyOut"></div>' +
+    '<hr class="sep"><h3>✨ Inteligencia artificial</h3><label class="f">Proveedor de IA</label><div class="seg" id="aiProvSeg" style="margin-top:4px"><button data-v="gemini" class="' + (getProvider() === 'gemini' ? 'on' : '') + '">Gemini (gratis)</button><button data-v="openai" class="' + (getProvider() === 'openai' ? 'on' : '') + '">OpenAI</button></div>' +
+    '<div id="aiGeminiBox"' + (getProvider() === 'gemini' ? '' : ' class="hidden"') + '><input class="inp" id="gkey" type="password" placeholder="Clave de Gemini (AIza…)" value="' + esc(getGeminiKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="gkeySave">Guardar clave</button><button class="btn" id="gkeyTest">Probar</button><button class="btn danger" id="gkeyDel">Quitar</button></div>' +
+    '<div class="note" style="margin-top:8px"><b>Cómo sacar tu clave gratis de Gemini:</b><ol style="margin:6px 0 0;padding-left:18px;line-height:1.5"><li>Entra a <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">aistudio.google.com/apikey</a> con una cuenta de Google.</li><li>Toca "Crear clave de API" y copia la clave.</li><li>Pégala aquí y toca "Guardar clave".</li></ol><p class="small" style="margin:6px 0 0">Google pide tener 18 años o más para crear la clave, así que pídele a tu papá o a tu mamá que la cree desde su cuenta.</p></div></div>' +
+    '<div id="aiOpenAIBox"' + (getProvider() === 'openai' ? '' : ' class="hidden"') + '><input class="inp" id="apikey" type="password" placeholder="sk-…" value="' + esc(getOpenAIKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="keySave">Guardar clave</button><button class="btn" id="keyTest">Probar</button><button class="btn danger" id="keyDel">Quitar</button></div></div>' +
+    '<p class="small muted">Las claves se guardan solo en este dispositivo (localStorage) y se envían únicamente al proveedor elegido. Sin clave, todo lo demás funciona igual.</p><div id="keyOut"></div>' +
     '<hr class="sep"><h3>🏷️ Clave de USDA FoodData Central (opcional)</h3><input class="inp" id="fdckey" type="password" placeholder="Clave gratuita de USDA" value="' + esc(getFdcKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="fdcSave">Guardar clave</button><button class="btn danger" id="fdcDel">Quitar</button></div><p class="small muted">Sin clave propia se usa la clave de demostración. Puedes pedir una gratis en <a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">USDA FoodData Central</a>. Se guarda solo en este dispositivo.</p>' +
     '<hr class="sep"><h3>🔔 Recordatorios</h3><div class="between" style="margin-top:8px"><span>Activar recordatorios</span><button class="switch ' + (rm.on ? 'on' : '') + '" id="swRem"></button></div>' +
     '<div class="grid3"><div><label class="f">Desayuno</label><input class="inp" type="time" data-rem="0" value="' + rm.comida[0] + '"></div><div><label class="f">Comida</label><input class="inp" type="time" data-rem="1" value="' + rm.comida[1] + '"></div><div><label class="f">Cena</label><input class="inp" type="time" data-rem="2" value="' + rm.comida[2] + '"></div></div>' +
@@ -2693,7 +2780,7 @@ function openSettings() {
     '<div class="between" style="margin-top:10px"><span>🏋️ Recordar entrenar</span><input class="inp" type="time" id="remTrain" value="' + rm.entrenar + '" style="width:auto"></div>' +
     '<p class="small muted">Los recordatorios se muestran mientras FitIA está abierta (o instalada y en segundo plano, según el teléfono). En iPhone requieren instalar la app en la pantalla de inicio y iOS 16.4 o superior.</p>' +
     '<hr class="sep"><h3>📲 Instalar FitIA</h3><p class="small muted">iPhone: abre en Safari → Compartir → "Agregar a inicio". Android: Chrome → menú ⋮ → "Instalar app" o "Agregar a pantalla principal". Después funciona sin internet.</p>' +
-    '<hr class="sep"><h3 style="margin-bottom:8px">💾 Datos y respaldos</h3>' + backupSettingsHtml() + '<button class="btn danger block" id="delAll">🗑️ Borrar datos</button>' +
+    '<hr class="sep"><h3 style="margin-bottom:8px">💾 Datos y respaldos</h3>' + backupSettingsHtml() + cloudSettingsHtml() + '<button class="btn danger block" id="delAll" style="margin-top:10px">🗑️ Borrar datos</button>' +
     'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted">Base de alimentos: <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">USDA FoodData Central</a> (dominio público) y productos de <a href="https://mx.openfoodfacts.org/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Food Facts</a> y sus colaboradores, bajo la licencia <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Database License (ODbL 1.0)</a>. La base derivada de productos de Open Food Facts se comparte bajo la misma licencia. Las calorías de actividades se estiman con valores MET.</p><div id="restaurantCredits"></div>');
   limBindSettings(sh);
   loadFoodDB().then(() => { const box = $('#restaurantCredits', sh.el); if (box) box.innerHTML = restaurantCredits(); });
@@ -2701,16 +2788,26 @@ function openSettings() {
   $$('#themeSeg button', sh.el).forEach(b => b.onclick = () => { st.theme = b.dataset.v; save(); applyTheme(); $$('#themeSeg button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
   $('#swSound', sh.el).onclick = (e) => { st.sound = !st.sound; save(); e.currentTarget.classList.toggle('on', st.sound); };
   $('#swVoice', sh.el).onclick = (e) => { st.voice = !st.voice; save(); e.currentTarget.classList.toggle('on', st.voice); };
-  $('#keySave', sh.el).onclick = () => { const k = $('#apikey', sh.el).value.trim(); localStorage.setItem(LS_APIKEY, k); toast(k ? 'Clave guardada' : 'Clave vacía'); };
-  $('#fdcSave', sh.el).onclick = () => { const k = $('#fdckey', sh.el).value.trim(); try { if (k) localStorage.setItem(LS_FDC, k); else localStorage.removeItem(LS_FDC); bcMemory.clear(); toast(k ? 'Clave de USDA guardada' : 'Se usará la clave de demostración'); } catch (e) { toast('No se pudo guardar la clave'); } };
-  $('#fdcDel', sh.el).onclick = () => { try { localStorage.removeItem(LS_FDC); } catch (e) { } bcMemory.clear(); $('#fdckey', sh.el).value = ''; toast('Clave de USDA eliminada'); };
-  $('#keyDel', sh.el).onclick = () => { localStorage.removeItem(LS_APIKEY); $('#apikey', sh.el).value = ''; toast('Clave eliminada'); };
-  $('#keyTest', sh.el).onclick = async () => {
-    localStorage.setItem(LS_APIKEY, $('#apikey', sh.el).value.trim());
+  cloudBindSettings(sh);
+  const provSeg = $('#aiProvSeg', sh.el);
+  if (provSeg) $$('button', provSeg).forEach(b => b.onclick = () => {
+    localStorage.setItem(LS_AI_PROVIDER, b.dataset.v);
+    $$('button', provSeg).forEach(x => x.classList.toggle('on', x === b));
+    $('#aiGeminiBox', sh.el).classList.toggle('hidden', b.dataset.v !== 'gemini');
+    $('#aiOpenAIBox', sh.el).classList.toggle('hidden', b.dataset.v !== 'openai');
+    $('#keyOut', sh.el).innerHTML = '';
+  });
+  const testKey = async (btnId) => {
     $('#keyOut', sh.el).innerHTML = '<div class="small muted">Probando…</div>';
-    try { await aiChat([{ role: 'user', content: 'Responde solo: ok' }]); $('#keyOut', sh.el).innerHTML = '<div class="note" style="color:var(--acc)">✅ La clave funciona</div>'; }
+    try { await aiChat([{ role: 'user', content: 'Responde solo: ok' }]); $('#keyOut', sh.el).innerHTML = '<div class="note" style="color:var(--acc)">✅ La clave de ' + providerName() + ' funciona</div>'; }
     catch (e) { $('#keyOut', sh.el).innerHTML = '<div class="note warn">' + esc(aiErrorMsg(e)) + '</div>'; }
   };
+  $('#gkeySave', sh.el).onclick = () => { const k = $('#gkey', sh.el).value.trim(); localStorage.setItem(LS_GEMINI_KEY, k); toast(k ? 'Clave de Gemini guardada' : 'Clave vacía'); };
+  $('#gkeyDel', sh.el).onclick = () => { localStorage.removeItem(LS_GEMINI_KEY); $('#gkey', sh.el).value = ''; toast('Clave de Gemini eliminada'); };
+  $('#gkeyTest', sh.el).onclick = () => { localStorage.setItem(LS_GEMINI_KEY, $('#gkey', sh.el).value.trim()); localStorage.setItem(LS_AI_PROVIDER, 'gemini'); testKey(); };
+  $('#keySave', sh.el).onclick = () => { const k = $('#apikey', sh.el).value.trim(); localStorage.setItem(LS_APIKEY, k); toast(k ? 'Clave guardada' : 'Clave vacía'); };
+  $('#keyDel', sh.el).onclick = () => { localStorage.removeItem(LS_APIKEY); $('#apikey', sh.el).value = ''; toast('Clave eliminada'); };
+  $('#keyTest', sh.el).onclick = () => { localStorage.setItem(LS_APIKEY, $('#apikey', sh.el).value.trim()); localStorage.setItem(LS_AI_PROVIDER, 'openai'); testKey(); };
   $('#swRem', sh.el).onclick = async (e) => {
     if (!rm.on) {
       if (!('Notification' in window)) { toast('Este navegador no permite notificaciones'); return; }
@@ -2723,7 +2820,7 @@ function openSettings() {
   $$('[data-rem]', sh.el).forEach(i => i.onchange = () => { rm.comida[+i.dataset.rem] = i.value; save(); });
   $('#remAgua', sh.el).onchange = (e) => { rm.aguaCada = num(e.target.value, 2); save(); };
   $('#remTrain', sh.el).onchange = (e) => { rm.entrenar = e.target.value; save(); };
-  $('#delAll', sh.el).onclick = async () => { if (await confirmBox('¿Borrar todos tus datos de FitIA? Esto no se puede deshacer. Exporta antes si quieres guardarlos.', 'Borrar todo')) { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_APIKEY); localStorage.removeItem(LS_FDC); clearTimeout(mirrorTimer); mirrorTimer = null; await flushMirror().catch(() => {}); try { await LOCAL_MIRROR.run('readwrite', null); } catch (e) { } try { await IDB.clear(); } catch (e) { } S = DEFAULTS(); await LOCAL_MIRROR.run('readwrite', null).catch(() => {}); closeAllSheets(); render(); toast('Datos borrados'); } };
+  $('#delAll', sh.el).onclick = async () => { if (await confirmBox('¿Borrar todos tus datos de FitIA? Esto no se puede deshacer. Exporta antes si quieres guardarlos.', 'Borrar todo')) { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_APIKEY); localStorage.removeItem(LS_GEMINI_KEY); try { const cc = cloudCfg(); cloudSaveCfg({ on: false, photos: cc.photos === true }); } catch (e) { } localStorage.removeItem(LS_FDC); clearTimeout(mirrorTimer); mirrorTimer = null; await flushMirror().catch(() => {}); try { await LOCAL_MIRROR.run('readwrite', null); } catch (e) { } try { await IDB.clear(); } catch (e) { } S = DEFAULTS(); await LOCAL_MIRROR.run('readwrite', null).catch(() => {}); closeAllSheets(); render(); toast('Datos borrados'); } };
 }
 function downloadBlob(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -3542,7 +3639,7 @@ function backupSettingsHtml() {
     '<label class="row small" style="margin:10px 0;gap:8px"><input type="checkbox" data-backup-photos ' + (S.backup?.photos === false ? '' : 'checked') + '> Incluir fotos de progreso en el respaldo</label>' +
     '<div class="grid2"><button class="btn primary" data-backup-save>💾 Guardar respaldo</button><label class="btn" style="position:relative;overflow:hidden">⬆️ Restaurar respaldo<input type="file" accept="application/json,.json" data-backup-restore hidden></label></div>' +
     '<button class="link" data-backup-download style="margin-top:10px">Descargar respaldo como archivo</button>' +
-    '<p class="small muted" style="margin:8px 0 0">El respaldo es un archivo JSON. No incluye tu clave de OpenAI.</p></div>';
+    '<p class="small muted" style="margin:8px 0 0">El respaldo es un archivo JSON. No incluye tus claves de IA ni tu código de sincronización.</p></div>';
 }
 function backupMeta() {
   if (!S.backup) S.backup = { since:Date.now(), last:null, snooze:0, photos:true };
@@ -3569,7 +3666,7 @@ async function exportData(mode = 'share') {
     const now = Date.now();
     const data = copyData(S);
     // La clave se guarda por separado; nunca debe formar parte del respaldo.
-    ['apiKey','apikey','openaiKey','key','fitia_openai_key','fitia_fdc_key'].forEach(k => { delete data[k]; });
+    ['apiKey','apikey','openaiKey','key','fitia_openai_key','fitia_fdc_key','geminiKey','fitia_gemini_key'].forEach(k => { delete data[k]; });
     const payload = { app:'FitIA', version:APP_VERSION, exported:new Date(now).toISOString(), data, photosIncluded:include, photos };
     const name = 'fitia-respaldo-' + dkey() + '.json';
     const blob = new Blob([JSON.stringify(payload)], { type:'application/json' });
