@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.9.2';
+const APP_VERSION = '1.9.3';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -593,11 +593,7 @@ const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) {
 const getOpenAIKey = () => lsGet(LS_APIKEY);
 const getGeminiKey = () => lsGet(LS_GEMINI_KEY);
 // Por defecto Gemini. Si alguien ya usaba su clave de OpenAI antes de esta versión, se respeta OpenAI.
-function getProvider() {
-  const p = lsGet(LS_AI_PROVIDER);
-  if (p === 'gemini' || p === 'openai') return p;
-  return getOpenAIKey() && !getGeminiKey() ? 'openai' : 'gemini';
-}
+function getProvider() { return 'openai'; }
 const providerName = (p = getProvider()) => p === 'openai' ? 'OpenAI' : 'Gemini';
 const getKey = () => getProvider() === 'openai' ? getOpenAIKey() : getGeminiKey();
 
@@ -2791,11 +2787,9 @@ function openSettings() {
     '<div class="between" style="margin-top:10px"><b>🌐 Idioma / Language</b><div class="seg" id="langSeg" style="width:160px"><button data-lv="es" class="' + (S.settings.lang !== 'en' ? 'on' : '') + '">ES</button><button data-lv="en" class="' + (S.settings.lang === 'en' ? 'on' : '') + '">EN</button></div></div>' +
     '<hr class="sep"><h3>👤 Perfil</h3><button class="btn block" data-act="open-profile" style="margin-top:8px">Editar perfil y objetivo</button><button class="btn block" data-act="open-vacation" style="margin-top:8px">🌴 Modo vacaciones / pausa</button><button class="btn block" data-act="open-push" style="margin-top:8px">🔔 Notificaciones Push (app cerrada)</button>' +
     limSettingsHtml() +
-    '<hr class="sep"><h3>✨ Inteligencia artificial</h3><label class="f">Proveedor de IA</label><div class="seg" id="aiProvSeg" style="margin-top:4px"><button data-v="gemini" class="' + (getProvider() === 'gemini' ? 'on' : '') + '">Gemini (gratis)</button><button data-v="openai" class="' + (getProvider() === 'openai' ? 'on' : '') + '">OpenAI</button></div>' +
-    '<div id="aiGeminiBox"' + (getProvider() === 'gemini' ? '' : ' class="hidden"') + '><input class="inp" id="gkey" type="password" placeholder="Clave de Gemini (AIza…)" value="' + esc(getGeminiKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="gkeySave">Guardar clave</button><button class="btn" id="gkeyTest">Probar</button><button class="btn danger" id="gkeyDel">Quitar</button></div>' +
-    '<div class="note" style="margin-top:8px"><b>Cómo sacar tu clave gratis de Gemini:</b><ol style="margin:6px 0 0;padding-left:18px;line-height:1.5"><li>Entra a <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">aistudio.google.com/apikey</a> con una cuenta de Google.</li><li>Toca "Crear clave de API" y copia la clave.</li><li>Pégala aquí y toca "Guardar clave".</li></ol><p class="small" style="margin:6px 0 0">Google pide tener 18 años o más para crear la clave, así que pídele a tu papá o a tu mamá que la cree desde su cuenta.</p></div></div>' +
-    '<div id="aiOpenAIBox"' + (getProvider() === 'openai' ? '' : ' class="hidden"') + '><input class="inp" id="apikey" type="password" placeholder="sk-…" value="' + esc(getOpenAIKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="keySave">Guardar clave</button><button class="btn" id="keyTest">Probar</button><button class="btn danger" id="keyDel">Quitar</button></div></div>' +
-    '<p class="small muted">Las claves se guardan solo en este dispositivo (localStorage) y se envían únicamente al proveedor elegido. Sin clave, todo lo demás funciona igual.</p><div id="keyOut"></div>' +
+    '<hr class="sep"><h3>✨ Inteligencia artificial (OpenAI)</h3><p class="small muted">Pega tu clave de OpenAI (sk-…). Se crea en platform.openai.com/api-keys y necesita saldo en tu cuenta.</p>' +
+    '<div id="aiOpenAIBox"><input class="inp" id="apikey" type="password" placeholder="sk-…" value="' + esc(getOpenAIKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="keySave">Guardar clave</button><button class="btn" id="keyTest">Probar</button><button class="btn danger" id="keyDel">Quitar</button></div></div>' +
+    '<p class="small muted">Las claves se guardan solo en este dispositivo (localStorage) y se envían únicamente a OpenAI. Sin clave, todo lo demás funciona igual.</p><div id="keyOut"></div>' +
     '<hr class="sep"><h3>🏷️ Clave de USDA FoodData Central (opcional)</h3><input class="inp" id="fdckey" type="password" placeholder="Clave gratuita de USDA" value="' + esc(getFdcKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="fdcSave">Guardar clave</button><button class="btn danger" id="fdcDel">Quitar</button></div><p class="small muted">Sin clave propia se usa la clave de demostración. Puedes pedir una gratis en <a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">USDA FoodData Central</a>. Se guarda solo en este dispositivo.</p>' +
     '<hr class="sep"><h3>🔔 Recordatorios</h3><div class="between" style="margin-top:8px"><span>Activar recordatorios</span><button class="switch ' + (rm.on ? 'on' : '') + '" id="swRem"></button></div>' +
     '<div class="grid3"><div><label class="f">Desayuno</label><input class="inp" type="time" data-rem="0" value="' + rm.comida[0] + '"></div><div><label class="f">Comida</label><input class="inp" type="time" data-rem="1" value="' + rm.comida[1] + '"></div><div><label class="f">Cena</label><input class="inp" type="time" data-rem="2" value="' + rm.comida[2] + '"></div></div>' +
@@ -2816,22 +2810,11 @@ function openSettings() {
   if ($('#swLargeText', sh.el)) $('#swLargeText', sh.el).onclick = (e) => { S.settings.largeText = !S.settings.largeText; save(); e.currentTarget.classList.toggle('on', S.settings.largeText); if (typeof applyAccessibility === 'function') applyAccessibility(); };
   $$('#langSeg button', sh.el).forEach(b => b.onclick = () => { S.settings.lang = b.dataset.lv; save(); $$('#langSeg button', sh.el).forEach(x => x.classList.toggle('on', x === b)); render(); });
   cloudBindSettings(sh);
-  const provSeg = $('#aiProvSeg', sh.el);
-  if (provSeg) $$('button', provSeg).forEach(b => b.onclick = () => {
-    localStorage.setItem(LS_AI_PROVIDER, b.dataset.v);
-    $$('button', provSeg).forEach(x => x.classList.toggle('on', x === b));
-    $('#aiGeminiBox', sh.el).classList.toggle('hidden', b.dataset.v !== 'gemini');
-    $('#aiOpenAIBox', sh.el).classList.toggle('hidden', b.dataset.v !== 'openai');
-    $('#keyOut', sh.el).innerHTML = '';
-  });
   const testKey = async (btnId) => {
     $('#keyOut', sh.el).innerHTML = '<div class="small muted">Probando…</div>';
     try { await aiChat([{ role: 'user', content: 'Responde solo: ok' }]); $('#keyOut', sh.el).innerHTML = '<div class="note" style="color:var(--acc)">✅ La clave de ' + providerName() + ' funciona</div>'; }
     catch (e) { $('#keyOut', sh.el).innerHTML = '<div class="note warn">' + esc(aiErrorMsg(e)) + '</div>'; }
   };
-  $('#gkeySave', sh.el).onclick = () => { const k = $('#gkey', sh.el).value.trim(); localStorage.setItem(LS_GEMINI_KEY, k); toast(k ? 'Clave de Gemini guardada' : 'Clave vacía'); };
-  $('#gkeyDel', sh.el).onclick = () => { localStorage.removeItem(LS_GEMINI_KEY); $('#gkey', sh.el).value = ''; toast('Clave de Gemini eliminada'); };
-  $('#gkeyTest', sh.el).onclick = () => { localStorage.setItem(LS_GEMINI_KEY, $('#gkey', sh.el).value.trim()); localStorage.setItem(LS_AI_PROVIDER, 'gemini'); testKey(); };
   $('#keySave', sh.el).onclick = () => { const k = $('#apikey', sh.el).value.trim(); localStorage.setItem(LS_APIKEY, k); toast(k ? 'Clave guardada' : 'Clave vacía'); };
   $('#keyDel', sh.el).onclick = () => { localStorage.removeItem(LS_APIKEY); $('#apikey', sh.el).value = ''; toast('Clave eliminada'); };
   $('#keyTest', sh.el).onclick = () => { localStorage.setItem(LS_APIKEY, $('#apikey', sh.el).value.trim()); localStorage.setItem(LS_AI_PROVIDER, 'openai'); testKey(); };
