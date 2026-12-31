@@ -302,3 +302,21 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 .metro-dot.pulse{transform:scale(1.14);border-color:var(--acc);background:var(--acc-soft);color:var(--acc)}
 .metro-dot.acc-beat{background:var(--acc);color:var(--acc-ink)}
 .box-svg{width:88px;height:52px;flex:0 0 auto}
+
+/* v1.7.0 */
+.celeb-overlay{position:fixed;inset:0;z-index:999;background:rgba(0,0,0,.72);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:20px}
+.celeb-card{background:var(--card);border:2px solid var(--acc);border-radius:24px;padding:24px;max-width:320px;width:100%;text-align:center;position:relative;z-index:2;animation:popIn .25s ease}
+@keyframes popIn{from{transform:scale(.85);opacity:0}to{transform:scale(1);opacity:1}}
+.celeb-confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.celeb-confetti i{position:absolute;top:-14px;width:10px;height:14px;border-radius:3px;animation:cfFall 1.8s linear infinite}
+@keyframes cfFall{to{transform:translateY(105vh) rotate(540deg);opacity:.2}}
+.c30-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.c30-day{height:40px;border-radius:10px;background:var(--card2);border:1px solid var(--line);font-weight:700;font-size:13px;color:var(--muted)}
+.c30-day.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+.pc-wrap{position:relative;width:100%;aspect-ratio:3/4;max-height:380px;border-radius:16px;overflow:hidden;background:#090D0A}
+.pc-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.pc-clip{position:absolute;inset:0;overflow:hidden}
+.pc-clip .pc-img{width:100%;max-width:none;min-width:100%}
+.pc-line{position:absolute;top:0;bottom:0;width:3px;background:var(--acc);transform:translateX(-1.5px);pointer-events:none}
+.pc-line span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:30px;height:30px;border-radius:50%;background:var(--acc);color:var(--acc-ink);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:14px}
+.pc-tag{position:absolute;bottom:8px;background:rgba(0,0,0,.68);color:#fff;padding:3px 8px;border-radius:8px;font-size:11px;font-weight:700}
