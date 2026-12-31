@@ -266,7 +266,7 @@ function openWeeklyBalance() {
       '<text x="' + (x + 17) + '" y="143" fill="var(--muted)" font-size="11" text-anchor="middle">' + r.lbl + '</text>';
   }).join('') + '</svg>';
 
-  const wts = S.weights.slice(-14).map(w => ({ label: fmtShort(w.d), val: w.kg }));
+  const wts = S.weights.slice(-14).map(w => ({ l: fmtShort(w.d), v: w.kg }));
 
   openSheet('📊 Balance semanal',
     '<div class="grid3" style="margin-bottom:10px">' +
