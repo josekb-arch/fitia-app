@@ -340,6 +340,9 @@ function ccEdit(id = null, preset = null, onSaved = null) {
     '<div class="cc-fields"><div><label class="f" for="ccActivity">Tipo de reto</label><select class="inp" id="ccActivity">' + CC_ACTS.map(a => ccOption(a[0],a[1],actKey)).join('') + '</select></div>' +
     '<div><label class="f" for="ccUnit">Unidad</label><select class="inp" id="ccUnit">' + CC_UNITS.map(u => ccOption(u[0],u[1],c.unit)).join('') + '</select></div></div>' +
     '<div id="ccActivityWrap" class="' + (actKey === 'custom' ? '' : 'hidden') + '"><label class="f" for="ccActivityCustom">Actividad personalizada</label><input class="inp" id="ccActivityCustom" maxlength="80" placeholder="Ej. Leer, estirarme…" value="' + esc(actKey === 'custom' ? c.activity : '') + '"></div>' +
+    (window.FitIALib ? '<details id="ccLibDetails" style="margin:10px 0"><summary class="small">📚 Elegir un ejercicio de la biblioteca</summary>' +
+      '<details style="margin:8px 0"><summary class="small">Mis materiales</summary>' + FitIALib.selector('ccManualEquip',ccCurrentEquip()) + '</details>' +
+      '<input class="inp" id="ccLibSearch" type="search" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio para el reto"><div id="ccLibResults"></div></details>' : '') +
     '<div id="ccUnitWrap" class="' + (c.unit === 'custom' ? '' : 'hidden') + '"><label class="f" for="ccUnitCustom">Unidad personalizada</label><input class="inp" id="ccUnitCustom" maxlength="20" placeholder="Ej. páginas" value="' + esc(c.customUnit || '') + '"></div>' +
     '<div id="ccNumberFields"><label class="f" for="ccMode">Meta diaria</label><select class="inp" id="ccMode">' + ccOption('fixed','Fija: la misma todos los días',c.mode) + ccOption('progressive','Progresiva: va subiendo',c.mode) + '</select>' +
     '<div class="cc-fields"><div><label class="f" for="ccTarget" id="ccTargetLabel">Cantidad por día</label><input class="inp" id="ccTarget" type="number" inputmode="decimal" min="0" step="any" value="' + esc(c.target) + '"></div>' +
@@ -383,6 +386,38 @@ function ccEdit(id = null, preset = null, onSaved = null) {
     f('ccInc').value = a[3] === 'pasos' ? 250 : a[3] === 'km' || a[0] === 'plancha' ? .1 : 1;
     if (!f('ccName').value.trim() && a[0] !== 'custom') f('ccName').value = a[1];
   });
+  if (window.FitIALib && f('ccLibDetails')) {
+    const drawLib = async () => {
+      const box=f('ccLibResults');
+      if(!FitIALib.loaded){box.innerHTML='<p class="small muted">Cargando ejercicios…</p>';await FitIALib.ensure();}
+      const words=norm(f('ccLibSearch').value).split(/\s+/).filter(Boolean);
+      const cfg={equip:ccCurrentEquip(),level:S.profile.level||'principiante'};
+      const found=[];
+      for(const e of EXERCISES){
+        if(e.n.length>80||e.m==='Aire libre y deportes'||!FitIALib.safeFor(e,cfg)||ccUnsafe(e.n))continue;
+        const hay=norm(e.n+' '+(e.en||'')+' '+e.e);
+        if(words.every(w=>hay.includes(w))){found.push(e);if(found.length>=30)break;}
+      }
+      box.innerHTML=found.length?found.map(e=>'<button type="button" class="opt" data-cclib="'+esc(e.n)+'"><span class="e">'+e.i+'</span><div>'+esc(e.n)+'<small>'+esc(e.m)+' · '+esc(e.e)+'</small></div></button>').join(''):'<p class="small muted">Sin resultados con tus materiales.</p>';
+    };
+    FitIALib.bindSelector(f('ccManualEquip'),()=>drawLib());
+    f('ccLibDetails').addEventListener('toggle',()=>{if(f('ccLibDetails').open)drawLib();});
+    f('ccLibSearch').addEventListener('input',()=>drawLib());
+    f('ccLibResults').addEventListener('click',ev=>{
+      const b=ev.target.closest('[data-cclib]');if(!b)return;
+      const e=exByName(b.dataset.cclib);if(!e)return;
+      let unit='reps',target=10;
+      if(e.t==='caminar'||e.t==='cardio'||e.m==='Cardio'){unit='min';target=20;}
+      else if(e.m==='Boxeo'){unit='rounds';target=3;}
+      else if(e.m==='Movilidad'){unit='min';target=5;}
+      else if(/^(Plancha|Hollow hold|Sentadilla en pared)/.test(e.n)){unit='min';target=.5;}
+      f('ccActivity').value='custom';f('ccActivityCustom').value=e.n;
+      f('ccUnit').value=unit;f('ccTarget').value=target;
+      f('ccInc').value=unit==='reps'?1:.5;
+      if(!f('ccName').value.trim())f('ccName').value=e.n.length<=60?e.n:e.n.replace(/\s*\(.*$/,'').slice(0,60);
+      f('ccLibDetails').open=false;sync();
+    });
+  }
   f('ccToday').onclick = () => { f('ccStart').value = dkey(); sync(); };
   f('ccNext').onclick = () => { f('ccStart').value = ccNextMonth(); sync(); };
   el.addEventListener('input',sync);
@@ -678,6 +713,21 @@ function ccOfflineRecs() {
   } else add('dormir','Dormir para recuperarme',1,'fixed',0,x.suenoPromedio?'Tu promedio reciente es de '+ccFmt(x.suenoPromedio)+' horas; busca dormir 8.':'Dormir 8 horas ayuda a recuperarte y entrenar con energía.','7',{mode:'none',n:5,days:[]});
   if(x.aguaPromedioMl!==null&&x.aguaPromedioMl<1500) add('agua','Toma agua durante el día',7,'fixed',0,'En tus registros recientes promedias '+ccFmt(x.aguaPromedioMl)+' ml de agua.','7',{mode:'none',n:5,days:[]});
   else if(x.rachaActual>0) add('sentadillas','Constancia y fuerza',Math.round(12*f),'progressive',3,'Aprovecha tu racha actual de '+x.rachaActual+' '+(x.rachaActual===1?'día':'días')+' con una rutina corta de fuerza.','14',{mode:'weekdays',n:5,days:[0,3,6]});
+  if(window.FitIALib&&FitIALib.loaded){
+    const cfgLib={equip:ccCurrentEquip(),level:x.nivel,injuries:''};
+    const pool=ccLibPool(cfgLib.equip.includes('costal')?'box':'caminar',cfgLib);
+    const extra=ccLibPool('fuerza',cfgLib);
+    const choices=[pool,extra].filter(p=>p.length).map(p=>p[Math.floor(Math.random()*p.length)]);
+    choices.forEach((e,i)=>{
+      const unit=e.t==='box'?'rounds':e.t==='caminar'?'min':/^(Plancha|Hollow hold|Sentadilla en pared)/.test(e.n)?'min':'reps';
+      const target=unit==='rounds'?3:unit==='min'?(e.t==='caminar'?20:1):10;
+      try{
+        const c={name:(e.n.length<=60?e.n:e.n.replace(/\s*\(.*$/,'').slice(0,60)),emoji:e.t==='caminar'?'🚶':e.t==='box'?'🥊':'💪',activity:e.n,activityKey:'custom',unit,customUnit:'',mode:'fixed',target,inc:0,every:'week',duration:14,durationKey:'14',start:dkey(),rest:{mode:'every',n:4,days:[]}};
+        const v=ccValidate(c).c;v.reason='Ejercicio de la biblioteca que puedes hacer con tus materiales.';
+        out.splice(Math.min(out.length,1+i*2),0,v);
+      }catch(_){}
+    });
+  }
   return out.slice(0,5);
   function workoutsRecently(){return x.entrenamientosRecientes.length>0;}
 }
@@ -755,10 +805,11 @@ function ccOpenRecs() {
   async function generate(){
     if(busy)return;
     busy=true;draw();
+    if(window.FitIALib)await FitIALib.ensure();
     try{
       const data=await ccAI(
-        'Genera de 3 a 5 retos personalizados en español de México para un adolescente. Usa perfil, historial reciente y mes actual. Prioriza box sin contacto, caminar y hábitos saludables. Nunca propongas ayunos, restricción de alimentos, déficit calórico ni obsesión con el peso. Incluye descansos en ejercicio. Progresión gradual. Responde SOLO JSON: {"retos":[{"name":"...","emoji":"🚶","activityKey":"caminar","activity":"Caminar","unit":"min","customUnit":"","mode":"progressive","target":20,"inc":5,"every":"week","duration":"14","rest":{"mode":"weekdays","n":5,"days":[0]},"reason":"una sola línea"}]}. activityKey debe ser lagartijas, sentadillas, abdominales, plancha, caminar, correr, pasos, costal, agua, refresco, dormir o custom. unit: reps, min, km, pasos, rounds, vasos, bool o custom. mode: fixed o progressive. every: day o week. duration: 7,14,21,30,60,90 o month. rest.mode: none, every o weekdays; days usa 0=domingo a 6=sábado; para every, n es cada cuántos días descansa. Emojis permitidos: '+CC_EMOJIS.join(' ')+'. Máximos: 200 reps, 90 min, 10 km corriendo, 20000 pasos, 12 rounds, 12 vasos; plancha máximo 3 min. Usa metas moderadas muy por debajo de esos máximos. Para dormir y sin refresco usa bool.',
-        ccContext());
+        'Genera de 3 a 5 retos personalizados en español de México para un adolescente. Usa perfil, historial reciente y mes actual. Prioriza box sin contacto, caminar y hábitos saludables. Respeta estrictamente los materiales disponibles y, cuando propongas un ejercicio específico, elige uno de ejerciciosPermitidos. Nunca propongas ayunos, restricción de alimentos, déficit calórico ni obsesión con el peso. Incluye descansos en ejercicio. Progresión gradual. Responde SOLO JSON: {"retos":[{"name":"...","emoji":"🚶","activityKey":"caminar","activity":"Caminar","unit":"min","customUnit":"","mode":"progressive","target":20,"inc":5,"every":"week","duration":"14","rest":{"mode":"weekdays","n":5,"days":[0]},"reason":"una sola línea"}]}. activityKey debe ser lagartijas, sentadillas, abdominales, plancha, caminar, correr, pasos, costal, agua, refresco, dormir o custom. unit: reps, min, km, pasos, rounds, vasos, bool o custom. mode: fixed o progressive. every: day o week. duration: 7,14,21,30,60,90 o month. rest.mode: none, every o weekdays; days usa 0=domingo a 6=sábado; para every, n es cada cuántos días descansa. Emojis permitidos: '+CC_EMOJIS.join(' ')+'. Máximos: 200 reps, 90 min, 10 km corriendo, 20000 pasos, 12 rounds, 12 vasos; plancha máximo 3 min. Usa metas moderadas muy por debajo de esos máximos. Para dormir y sin refresco usa bool.',
+        window.FitIALib?{...ccContext(),materiales:FitIALib.labels(ccCurrentEquip()),ejerciciosPermitidos:ccLibrarySample(['caminar','box','fuerza','abdominales','cardio','movilidad'],{equip:ccCurrentEquip(),level:S.profile.level||'principiante',injuries:''},80)}:ccContext());
       const arr=Array.isArray(data)?data:(data.retos||data.challenges||[]);
       items=[];const seen=new Set();
       (Array.isArray(arr)?arr:[]).forEach(r=>{
@@ -799,6 +850,54 @@ function ccTaskMinutes(t) {
   if(t.unit==='bool')return 0;
   return 2;
 }
+const CC_LIB_CACHE = new Map();
+function ccCurrentEquip() {
+  if (!window.FitIALib) return ['costal'];
+  const saved=FitIALib.savedEquip();
+  if(saved)return saved;
+  return FitIALib.expandEquip(['costal']);
+}
+function ccLibPool(category,cfg) {
+  const L=window.FitIALib;
+  if(!L||!L.loaded)return [];
+  const eq=L.expandEquip(cfg.equip||[]);
+  const level=cfg.level||S.profile.level||'principiante';
+  const key=category+'|'+eq.join(',')+'|'+level;
+  if(!CC_LIB_CACHE.has(key)){
+    const pool=L.list.filter(e=>{
+      if(e.n.length>80||!L.safeFor(e,{equip:eq,level})||ccUnsafe(e.n))return false;
+      if(level==='principiante'&&e.lvl!=='principiante')return false;
+      if(/nocturna|matutina|chaleco|hacia atrás|descanso-pausa|series de 4/.test(e.n))return false;
+      switch(category){
+        case 'box':return e.t==='box';
+        case 'caminar':case 'pasos':return e.t==='caminar'&&!/intervalos|escalones/.test(e.n);
+        case 'cardio':return (e.t==='cardio'||e.t==='caminar')&&!/sprint|intenso|doble/.test(e.n);
+        case 'fuerza':return ['fuerza','calistenia'].includes(e.t)&&e.m!=='Core'&&!/isométric/.test(e.n);
+        case 'abdominales':return ['fuerza','calistenia'].includes(e.t)&&e.m==='Core'&&!/Rueda|colgado/.test(e.n);
+        case 'movilidad':return e.t==='movilidad'||e.t==='estiramiento';
+        default:return false;
+      }
+    });
+    if(CC_LIB_CACHE.size>100)CC_LIB_CACHE.clear();
+    CC_LIB_CACHE.set(key,pool);
+  }
+  const pool=CC_LIB_CACHE.get(key);
+  return ccInjuryInfo(cfg.injuries||'').any?pool.filter(e=>!ccInjuryConflict({name:e.n,unit:'min',category},cfg)):pool;
+}
+function ccChallengeExercise(category,inj,cfg,variant) {
+  const fallback=ccExercise(category,inj,cfg.equip,variant);
+  if(inj.any)return fallback;
+  const pool=ccLibPool(category,cfg);
+  if(!pool.length||category==='pasos'||variant%4===3)return fallback;
+  const equipped=pool.filter(e=>e.eq.length);
+  const list=equipped.length&&variant%2===0?equipped:pool;
+  const e=list[(Math.abs(variant)*37+Math.floor(list.length/3))%list.length];
+  let unit='min';
+  if(category==='box')unit='rounds';
+  else if(category==='fuerza'||category==='abdominales')unit=/^(Plancha|Hollow hold|Sentadilla en pared)/.test(e.n)?'min':'reps';
+  return {name:e.n,unit,category};
+}
+
 function ccExercise(category,inj,eq,variant) {
   const lower=inj.knee||inj.ankle;
   const upper=inj.shoulder||inj.wrist;
@@ -875,7 +974,7 @@ function ccLocalPlan(cfg,variant=0) {
       const chosen=Array.from({length:count},(_,j)=>exercise[(i+variant+j)%exercise.length]);
       const usable=cfg.minutes>=10?cfg.minutes-Math.max(1,Math.floor(cfg.minutes*.15)):cfg.minutes;
       chosen.forEach((a,j)=>{
-        const t=ccExercise(a,inj,cfg.equip,i+variant+j);
+        const t=ccChallengeExercise(a,inj,cfg,i+variant+j);
         const share=(usable*factor*ccLevelFactor(cfg.level)/1.4)/count;
         // Asigna tiempo creciente sin superar los minutos disponibles.
         const allocated=Math.max(1,Math.floor(usable*factor/count));
@@ -918,6 +1017,11 @@ function ccSanitizeTask(raw,notes,cfg=null) {
   if(cfg&&/costal/.test(norm(t.name))&&!cfg.equip.includes('costal'))throw new Error('No tienes costal seleccionado.');
   if(cfg&&/cuerda/.test(norm(t.name))&&!cfg.equip.includes('cuerda'))throw new Error('No tienes cuerda seleccionada.');
   if(cfg&&/mancuern|goblet/.test(norm(t.name))&&!cfg.equip.includes('mancuernas')&&!cfg.equip.includes('gym'))throw new Error('No tienes pesas seleccionadas.');
+  if(cfg&&window.FitIALib){
+    const lib=exByName(t.name);
+    if(lib&&(!FitIALib.equipOk(lib,{equip:cfg.equip})||!FitIALib.levelOk(lib,cfg)))throw new Error('Este ejercicio no corresponde a tus materiales o a tu nivel.');
+    if(lib&&lib.n!==t.name)t.name=lib.n;
+  }
   return t;
 }
 function ccPlanTime(day) {
@@ -981,7 +1085,7 @@ function ccOpenAI() {
     '<label class="f">¿En qué quieres trabajar?</label><div class="cc-wrap" id="ccaAreas">'+CC_AREAS.map(([k,l])=>'<button type="button" class="chip '+(['box','caminar'].includes(k)?'on':'')+'" data-area="'+k+'" aria-pressed="'+(['box','caminar'].includes(k))+'">'+l+'</button>').join('')+'</div>'+
     '<div class="cc-fields"><div><label class="f" for="ccaLevel">Nivel</label><select class="inp" id="ccaLevel">'+['principiante','intermedio','avanzado'].map(l=>ccOption(l,l[0].toUpperCase()+l.slice(1),level)).join('')+'</select></div>'+
     '<div><label class="f" for="ccaMinutes">Minutos disponibles al día</label><input class="inp" id="ccaMinutes" type="number" min="5" step="1" value="20"></div></div>'+
-    '<label class="f">Equipo</label><div class="cc-wrap" id="ccaEquip">'+EQUIPS.map(([k,l])=>'<button type="button" class="chip '+(k==='costal'?'on':'')+'" data-equip="'+k+'" aria-pressed="'+(k==='costal')+'">'+esc(l)+'</button>').join('')+'</div>'+
+    (window.FitIALib?'<label class="f">Materiales disponibles</label>'+FitIALib.selector('ccaEquip',ccCurrentEquip()):('<label class="f">Equipo</label><div class="cc-wrap" id="ccaEquip">'+EQUIPS.map(([k,l])=>'<button type="button" class="chip '+(k==='costal'?'on':'')+'" data-equip="'+k+'" aria-pressed="'+(k==='costal')+'">'+esc(l)+'</button>').join('')+'</div>'))+
     '<label class="f">Lesiones o zonas que quieres cuidar</label><div class="cc-wrap" id="ccaInjuries">'+[['rodillas','Rodillas'],['espalda','Espalda'],['hombros','Hombros'],['muñecas','Muñecas'],['tobillos','Tobillos'],['cadera','Cadera']].map(([k,l])=>'<button type="button" class="chip" data-injury="'+k+'" aria-pressed="false">'+l+'</button>').join('')+'</div>'+
     '<input class="inp" id="ccaInjuryText" maxlength="160" placeholder="Otra lesión o detalle (opcional)" style="margin-top:6px" aria-label="Otra lesión o detalle">'+
     ccRestHtml({mode:'weekdays',n:5,days:[0,3]},'cca')+
@@ -994,6 +1098,7 @@ function ccOpenAI() {
     if(b.dataset.equip&&b.dataset.equip!=='nada'&&on){const n=$('[data-equip="nada"]',el);n.classList.remove('on');n.setAttribute('aria-pressed','false');}
     b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));
   });
+  if(window.FitIALib){FitIALib.bindSelector($('#ccaEquip',el));FitIALib.ensure();}
   const getRest=ccBindRest(el);
   $('#ccaForm',el).onsubmit=async ev=>{
     ev.preventDefault();
@@ -1008,7 +1113,7 @@ function ccOpenAI() {
       if(!Number.isFinite(minutes)||minutes<5)throw new Error('Indica al menos 5 minutos al día.');
       const notes=[];
       if(minutes>90){minutes=90;$('#ccaMinutes',el).value=90;notes.push('Limitamos la sesión a 90 minutos para cuidar tu energía.');}
-      let equip=$$('[data-equip].on',el).map(b=>b.dataset.equip);
+      let equip=window.FitIALib?FitIALib.selected($('#ccaEquip',el)):$$('[data-equip].on',el).map(b=>b.dataset.equip);
       if(!equip.length)equip=['nada'];
       const injuries=$$('[data-injury].on',el).map(b=>b.dataset.injury).concat($('#ccaInjuryText',el).value.trim()).filter(Boolean).join(', ');
       const durationKey=$('#ccaDuration',el).value;
@@ -1026,14 +1131,31 @@ function ccOpenAI() {
     }catch(e){fail(e.message||'Revisa las opciones.');}
   };
 }
+function ccLibrarySample(areas,cfg,limit=120) {
+  const out=[],seen=new Set();
+  const groups=areas.map(a=>{
+    const p=ccLibPool(a,cfg).slice();
+    for(let i=p.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[p[i],p[j]]=[p[j],p[i]];}
+    return p;
+  }).filter(p=>p.length);
+  for(let i=0;out.length<limit&&groups.some(g=>g.length>i);i++){
+    for(const g of groups){
+      const e=g[i];if(!e)continue;
+      const fam=FitIALib.family(e.n);
+      if(!seen.has(fam)){seen.add(fam);out.push({nombre:e.n,tipo:e.t});if(out.length>=limit)break;}
+    }
+  }
+  return out;
+}
 async function ccGeneratePlan(cfg,variant=0) {
+  if(window.FitIALib)await FitIALib.ensure();
   const local=ccLocalPlan(cfg,variant);
   try{
     const data=await ccAI(
-      'Crea un reto completo día por día en español de México para un adolescente. Combina las áreas elegidas, alternando actividades. Incluye progresión gradual y días ligeros de descarga. Respeta estrictamente descansos, minutos disponibles, equipo y lesiones. Solo box sin contacto ni sparring. Nunca ayunos, restricciones alimentarias, metas de calorías ni ejercicios al fallo. Si config.rest.mode es none no pongas días de descanso, usa días ligeros. ' +
+      'Crea un reto completo día por día en español de México para un adolescente. Combina las áreas elegidas, alternando actividades. Incluye progresión gradual y días ligeros de descarga. Respeta estrictamente descansos, minutos disponibles, equipo y lesiones. Solo box sin contacto ni sparring. Para los ejercicios físicos usa preferentemente nombres exactos de ejerciciosPermitidos; esos ejercicios respetan los materiales disponibles. Varía los ejercicios entre días. Nunca ayunos, restricciones alimentarias, metas de calorías ni ejercicios al fallo. Si config.rest.mode es none no pongas días de descanso, usa días ligeros. ' +
       'Responde SOLO JSON compacto: {"titulo":"...","emoji":"🥊","dias":[{"dia":1,"rest":false,"deload":false,"note":"...","tasks":[{"name":"...","category":"box","unit":"rounds","customUnit":"","target":3}]}]}. ' +
       'Incluye TODOS los días numerados desde 1. category: '+CC_AREAS.map(a=>a[0]).join(', ')+'. unit: reps,min,km,pasos,rounds,vasos,bool. Usa notas muy breves. Cada round cuenta 2 minutos incluyendo pausa; cada rep aprox. 1/8 minuto; pasos 150 por minuto. Emojis permitidos: '+CC_EMOJIS.join(' ')+'. Máximo 3 minutos de plancha, 12 rounds, 90 min por sesión, 8 a 10 vasos de agua.',
-      {perfil:ccContext(),opciones:cfg,variacion:variant+1,diasDescanso:Array.from({length:cfg.duration},(_,i)=>ccRestRule(cfg.rest,i,addDays(cfg.start,i))?i+1:0).filter(Boolean)},
+      {perfil:ccContext(),opciones:cfg,materiales:window.FitIALib?FitIALib.labels(cfg.equip):cfg.equip,ejerciciosPermitidos:window.FitIALib?ccLibrarySample(cfg.areas,cfg):[],variacion:variant+1,diasDescanso:Array.from({length:cfg.duration},(_,i)=>ccRestRule(cfg.rest,i,addDays(cfg.start,i))?i+1:0).filter(Boolean)},
       cfg.duration>=60?90000:60000);
     const n=ccNormalizePlan(data,cfg,local);
     let name=String(data.titulo||'Mi reto con IA').trim().slice(0,60);

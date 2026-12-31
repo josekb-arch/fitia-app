@@ -6,7 +6,7 @@
 (function () {
 'use strict';
 
-const XL = { loaded: false, promise: null, count: 0, list: [], byNorm: new Map(), error: null };
+const XL = { loaded: false, promise: null, count: 0, list: [], byNorm: new Map(), aliases: new Map(), error: null };
 window.FitIALib = XL;
 
 const EQ_LABEL = { mancuernas: 'Mancuernas', barra: 'Barra', kettlebell: 'Kettlebell', banda: 'Banda', banca: 'Banco', maquina: 'Máquina', polea: 'Polea', trx: 'TRX', balon: 'Balón medicinal', step: 'Step / cajón', cuerda: 'Cuerda', rodillo: 'Rodillo de abdomen', dominadas: 'Barra de dominadas', foam: 'Foam roller', costal: 'Costal', guantes: 'Guantes', manoplas: 'Manoplas', caminadora: 'Caminadora', bici: 'Bici', eliptica: 'Elíptica', remo: 'Remo (máquina)', escaladora: 'Escaladora', disco: 'Disco / placa' };
@@ -20,7 +20,7 @@ function expand(row, man) {
   const m = man.muscles[row[2]];
   return { n: row[0], en: row[1], m, e: eq.length ? eq.map(k => EQ_LABEL[k] || k).join(' + ') : 'Peso corporal', eq, met: row[10],
     i: ICON[m] || '🏋️', s: (row[7] || []).map(c => man.cues[c]).filter(Boolean), lvl: (man.levels || [])[row[4]] || 'principiante',
-    t: man.types[row[5]], p: man.patterns[row[6]], easy: row[8] || '', hard: row[9] || '', xl: 1 };
+    t: man.types[row[5]], p: man.patterns[row[6]], easy: row[8] || '', hard: row[9] || '', base: row[12] || '', xl: 1 };
 }
 
 XL.load = function () {
@@ -36,6 +36,7 @@ XL.load = function () {
         EXERCISES.push(e);
         XL.list.push(e);
         XL.byNorm.set(k, e);
+        if (row[11]) { XL.aliases.set(row[11], e); }
       }));
       XL.loaded = true;
       XL.count = XL.list.length;
@@ -149,8 +150,9 @@ function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { co
 XL.pick = function (cfg, filter, limit) {
   if (!XL.loaded) return [];
   const pool = XL.list.filter(e => filter(e));
-  const simple = pool.filter(e => (e.n.match(/,/g) || []).length <= 1);
-  const rest = pool.filter(e => (e.n.match(/,/g) || []).length > 1);
+  const complex = e => (e.n.includes('(') ? 1 : 0) + (e.n.match(/,/g) || []).length;
+  const simple = pool.filter(e => complex(e) === 0);
+  const rest = pool.filter(e => complex(e) > 0);
   return shuffle(simple).concat(shuffle(rest)).slice(0, limit || 40);
 };
 
@@ -266,6 +268,154 @@ exDetailSheet = function (name) {
     }
   }
   return out;
+};
+
+
+/* ---------- v1.9.6: selección compartida, variedad y caminatas ---------- */
+XL.expandEquip = list => [...selectedSet({ equip: Array.isArray(list) ? list : [] })].filter(k => XL_KEYS.includes(k));
+XL.saveEquip = list => saveEquip(XL.expandEquip(list));
+XL.labels = list => { const a = XL.expandEquip(list); return a.length ? a.map(k => EQ_LABEL[k] || (k === 'alberca' ? 'Alberca' : k)) : ['peso corporal']; };
+XL.ensure = async () => { if (!XL.loaded) { try { await XL.load(); } catch (_) {} } return XL.loaded; };
+
+XL.selector = function (id, list) {
+  const sel = XL.expandEquip(list);
+  const same = keys => keys.length === sel.length && keys.every(k => sel.includes(k));
+  return '<div class="xl-selector" id="' + id + '" style="margin:6px 0 10px">' +
+    '<div class="chips qr-chips" style="flex-wrap:wrap;margin-bottom:8px">' + XL_PRESETS.map(([k, l, keys]) => '<button type="button" class="chip ' + (same(keys) ? 'on' : '') + '" data-xlps="' + k + '">' + l + '</button>').join('') + '</div>' +
+    '<div class="chips qr-chips" style="flex-wrap:wrap">' + XL_EQUIP.map(([k, l]) => '<button type="button" class="chip ' + (sel.includes(k) ? 'on' : '') + '" data-xlpick="' + k + '" aria-pressed="' + sel.includes(k) + '">' + l + '</button>').join('') + '</div>' +
+    '<p class="small muted" style="margin:6px 0 0" data-xlcount>' + (sel.length ? sel.length + ' materiales elegidos' : 'Sin material: solo peso corporal') + ' · El peso corporal siempre está disponible.</p></div>';
+};
+XL.selected = function (root) { return root ? [...root.querySelectorAll('[data-xlpick].on')].map(b => b.dataset.xlpick) : []; };
+XL.bindSelector = function (root, onChange) {
+  const el = typeof root === 'string' ? document.getElementById(root) : root;
+  if (!el || el.dataset.xlBound) return;
+  el.dataset.xlBound = '1';
+  el.addEventListener('click', ev => {
+    const p = ev.target.closest('[data-xlps]'), b = ev.target.closest('[data-xlpick]');
+    if (!p && !b) return;
+    let sel = XL.selected(el);
+    if (p) { const pr = XL_PRESETS.find(x => x[0] === p.dataset.xlps); sel = pr ? pr[2].slice() : []; }
+    else { const k = b.dataset.xlpick; sel = sel.includes(k) ? sel.filter(x => x !== k) : sel.concat(k); }
+    el.querySelectorAll('[data-xlpick]').forEach(x => { const on = sel.includes(x.dataset.xlpick); x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
+    el.querySelectorAll('[data-xlps]').forEach(x => { const pr = XL_PRESETS.find(y => y[0] === x.dataset.xlps); x.classList.toggle('on', !!pr && pr[2].length === sel.length && pr[2].every(k => sel.includes(k))); });
+    const c = el.querySelector('[data-xlcount]'); if (c) c.textContent = (sel.length ? sel.length + ' materiales elegidos' : 'Sin material: solo peso corporal') + ' · El peso corporal siempre está disponible.';
+    saveEquip(sel);
+    if (onChange) onChange(sel);
+  });
+};
+
+// Agrupa variantes del mismo movimiento, aunque cambien el material, el agarre o el ritmo.
+const XL_FAM = [
+  ['pike', /^pike|parada de manos/],
+  ['plancha lateral', /^plancha lateral/],
+  ['plancha', /^plancha/],
+  ['escaladores', /escalador|mountain climber/],
+  ['lagartija', /^lagartija|^flexiones|^flexion de brazo/],
+  ['burpee', /^burpee/],
+  ['sentadilla pared', /^sentadilla en pared/],
+  ['sentadilla cosaca', /^sentadilla cosaca/],
+  ['sentadilla bulgara', /bulgara/],
+  ['sentadilla pistol', /pistol/],
+  ['sentadilla', /^sentadilla/],
+  ['zancada', /^zancada|^lunge/],
+  ['step', /^step.?up|^subida/],
+  ['prensa', /^prensa/],
+  ['puente', /^puente de gluteo/],
+  ['hip thrust', /^hip thrust/],
+  ['peso muerto rumano', /^peso muerto rumano/],
+  ['peso muerto una pierna', /^peso muerto a una pierna/],
+  ['peso muerto', /^peso muerto/],
+  ['talones', /^elevacion de talones|^elevacion de gemelo/],
+  ['curl femoral', /^curl femoral/],
+  ['curl martillo', /^curl martillo/],
+  ['curl biceps', /^curl (de )?biceps/],
+  ['triceps', /^extension de triceps/],
+  ['press banca', /^press (de banca|de pecho|inclinado|declinado)|^press de pecho/],
+  ['press hombros', /^press (de hombros|militar|arnold|landmine)/],
+  ['remo cardio', /^remo (en maquina|cardi)/],
+  ['dominadas', /^dominadas/],
+  ['jalon', /^jalon/],
+  ['remo', /^remo/],
+  ['fondos', /^fondos/],
+  ['aperturas', /^aperturas|^cruce/],
+  ['elevaciones laterales', /^elevaciones laterales/],
+  ['elevaciones frontales', /^elevaciones frontales/],
+  ['pajaros', /^pajaros/],
+  ['crunch', /^crunch/],
+  ['dead bug', /^dead bug/],
+  ['bird dog', /^bird dog/],
+  ['superman', /^superman/],
+  ['hiperextension', /^hiperextension/],
+  ['encogimientos', /^encogimiento/],
+  ['patada gluteo', /^patada de gluteo/],
+  ['rueda', /^rueda abdominal|^ab wheel|^extension abdominal con rueda/],
+  ['swing', /^swing/],
+  ['thruster', /^thruster/],
+  ['bear crawl', /^bear crawl|^caminata de oso/],
+  ['burpee2', /^burpees/]
+];
+const famCache = new Map();
+XL.family = function (name) {
+  const n = String(name || '');
+  if (famCache.has(n)) return famCache.get(n);
+  const lib = exByName(n);
+  let v;
+  if (lib && lib.t === 'caminar') v = 'caminata ' + norm(lib.base || n).replace(/,.*$/, '');
+  else {
+    const base = lib && lib.base ? lib.base : n;
+    v = nn(base);
+    const hit = XL_FAM.find(([, re]) => re.test(v));
+    if (hit) v = hit[0];
+    else {
+      v = v.split(/ (?:con|en|al|a ritmo|sobre|bajo|frente al|desde) /)[0].trim() || v;
+      if (lib && lib.m === 'Boxeo') v = v.replace(/ negativo$/, '');
+    }
+  }
+  if (!lib && !XL.loaded) return v;
+  famCache.set(n, v);
+  return v;
+};
+XL.maxFamily = minutes => (Number(minutes) || 30) >= 60 ? 2 : 1;
+
+XL.allowedOne = (e, cfg) => !!e && XL.equipOk(e, cfg) && XL.levelOk(e, cfg);
+
+// Muestra variada: una o pocas variantes por movimiento, priorizando materiales elegidos.
+XL.sample = function (list, cfg, limit = 160, distinct = 1) {
+  const groups = new Map();
+  const all = shuffle(list);
+  const score = e => {
+    let s = 0;
+    if (!e.xl) s += 1;
+    if (XL.reqOf(e).length) s += 2;
+    if (e.xl && /\(|en series|repeticiones parciales|descanso-pausa/.test(e.n)) s -= 1.5;
+    return s + Math.random() * 1.5;
+  };
+  const scored = all.map(e => [score(e), e]).sort((a, b) => b[0] - a[0]);
+  const famCount = new Map();
+  scored.forEach(([, e]) => {
+    const f = XL.family(e.n), c = famCount.get(f) || 0;
+    if (c >= distinct) return;
+    famCount.set(f, c + 1);
+    const k = (e.m || '') + '|' + (e.t || '');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  });
+  const arrays = [...groups.values()], out = [];
+  for (let i = 0; out.length < limit; i++) {
+    let any = false;
+    for (const a of arrays) { if (a[i]) { any = true; out.push(a[i]); if (out.length >= limit) break; } }
+    if (!any) break;
+  }
+  return out;
+};
+
+// Revisa zonas sensibles de la biblioteca para los otros generadores.
+XL.safeFor = function (e, cfg) {
+  if (!XL.allowedOne(e, cfg)) return false;
+  const lvl = cfg.level || S.profile.level || 'principiante';
+  const teen = !num(S.profile.age) || num(S.profile.age) < 18;
+  if ((teen || lvl === 'principiante') && /Muscle-up|Pistol|pistol|Salto al cajón|L-sit|Flexiones explosivas|Jumping lunges|Sprints|sprints|Peso muerto convencional|Sentadilla frontal|Remo al mentón|Rueda abdominal|Gancho al hígado|con salto/i.test(e.n)) return false;
+  return true;
 };
 
 /* ---------- carga diferida ---------- */

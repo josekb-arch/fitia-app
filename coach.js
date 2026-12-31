@@ -312,7 +312,7 @@ const CX_PACE = {
   'Patinar (patines en línea)': [14, 0], 'Golf (caminando)': [4.5, 105]
 };
 function cxPaceInfo(name, minutes, cfg) {
-  const p = CX_PACE[name]; if (!p) return null;
+  const p = CX_PACE[name] || cxDynamicPace(name); if (!p) return null;
   let kmh = p[0];
   if (cfg && cfg.intensity === 'suave') kmh *= 0.9;
   if (cfg && cfg.intensity === 'alta' && !cxGentle(cfg)) kmh *= 1.08;
@@ -445,10 +445,23 @@ function cxStrengthEx(name, pattern, cfg, focus) {
   return { ...base, type: 'reps', reps, notes: body ? 'Movimiento controlado; detente si pierdes la técnica.' : 'Usa un peso cómodo y deja 2 o 3 repeticiones en reserva.' };
 }
 // Mezcla ejercicios de la biblioteca ampliada (mismo patrón) con los candidatos clásicos.
+function cxDiverseLib(pool, limit) {
+  const shuffled = qrShuffle(pool);
+  const rank = e => (e.eq && e.eq.length ? 0 : 1) + (e.n.includes('(') ? 1 : 0);
+  shuffled.sort((a, b) => rank(a) - rank(b));
+  const out = [], later = [], seen = new Set();
+  for (const e of shuffled) {
+    const f = FitIALib.family(e.n);
+    if (seen.has(f)) { if (later.length < limit) later.push(e.n); continue; }
+    seen.add(f); out.push(e.n);
+    if (out.length >= limit) return out;
+  }
+  return out.concat(later.slice(0, Math.max(0, limit - out.length)));
+}
 function cxLibFor(p, cfg, limit) {
   const L = window.FitIALib; if (!L || !L.loaded) return [];
   const base = p.replace(/\d$/, '');
-  return L.pick(cfg, e => (e.p === p || e.p === base) && ['fuerza', 'calistenia'].includes(e.t) && cxUsable(e, cfg), limit || 30).map(e => e.n);
+  return cxDiverseLib(L.list.filter(e => (e.p === p || e.p === base) && ['fuerza', 'calistenia'].includes(e.t) && cxUsable(e, cfg)), limit || 30);
 }
 function cxMixLib(cands, p, cfg) {
   const extra = cxLibFor(p, cfg, 30);
@@ -525,7 +538,72 @@ function cxBoxBlock(cfg, used, budgetSec) {
 }
 
 /* ---------- bloque principal: caminar / cardio / aire libre ---------- */
+const CX_WALK_SESSIONS = new WeakMap();
+function cxWalkOptions(cfg) {
+  if (!window.FitIALib || !FitIALib.loaded) return [];
+  const place = cfg.walkPlace || 'auto';
+  const treadmill = (cfg.equip || []).includes('caminadora');
+  if (place === 'playa') return ['Caminar en la playa'];
+  if (place === 'senderismo') return ['Senderismo / hiking'];
+  let pool = FitIALib.list.filter(e => e.t === 'caminar' && cxUsable(e, cfg));
+  pool = pool.filter(e => !/nocturna|matutina|después de comer|con amigos|escuchando música|hacia atrás|chaleco/.test(e.n));
+  if (cxGentle(cfg) || cfg.intensity === 'suave') pool = pool.filter(e => !/escalones/.test(e.n));
+  if (place === 'arena') pool = pool.filter(e => /arena/.test(e.n));
+  else if (place === 'inclinada') {
+    pool = pool.filter(e => /subida|inclinación|cuestas/.test(e.n));
+    if (treadmill) pool = pool.filter(e => e.eq.includes('caminadora'));
+  }
+  else if (place === 'aire') pool = pool.filter(e => !e.eq.length && !/pasillo/.test(e.n));
+  else if (place === 'interiores') pool = pool.filter(e => e.eq.includes('caminadora') || /pasillo/.test(e.n));
+  else if (place === 'caminadora') pool = pool.filter(e => e.eq.includes('caminadora'));
+  else {
+    // Mantiene un solo entorno durante la sesión.
+    let key = JSON.stringify([cfg.minutes, cfg.focus, cfg.equip, cfg.walkPlace, cfg.goal]);
+    let env = CX_WALK_MEMORY.get(key);
+    if (!env || Date.now() - env.t > 1500) {
+      env = { treadmill: treadmill && Math.random() < 0.5, t: Date.now() };
+      if (CX_WALK_MEMORY.size > 30) CX_WALK_MEMORY.clear();
+      CX_WALK_MEMORY.set(key, env);
+    }
+    env.t = Date.now();
+    pool = pool.filter(e => env.treadmill ? e.eq.includes('caminadora') : (!e.eq.length && !/pasillo/.test(e.n)));
+  }
+  const continuous = pool.filter(e => !/intervalos/.test(e.n));
+  const chosen = cxGentle(cfg) || cfg.intensity === 'suave' ? continuous.filter(e => !/Caminata rápida/.test(e.n)) : continuous;
+  return qrShuffle(chosen.length ? chosen : continuous).map(e => e.n);
+}
+const CX_WALK_MEMORY = new Map();
+function cxNewWalk(cfg, exclude = []) {
+  const opts = cxWalkOptions(cfg).filter(n => cxByName(n) && cxUsable(cxByName(n), cfg) && !exclude.includes(n));
+  if (!opts.length) return null;
+  const fams = new Set(exclude.map(n => FitIALib.family(n)));
+  return opts.find(n => !fams.has(FitIALib.family(n))) || opts[0];
+}
+function cxDynamicPace(name) {
+  const e = cxByName(name);
+  if (!e || !e.xl) return null;
+  const n = norm(name);
+  if (e.t === 'caminar') {
+    if (/rapida/.test(n)) return [6,125];
+    if (/subida|inclinacion|cuestas/.test(n)) return [4.5,108];
+    if (/arena/.test(n)) return [3.8,100];
+    if (/hacia atras/.test(n)) return [3.5,90];
+    if (/bastones/.test(n)) return [5.5,118];
+    return [4.8,110];
+  }
+  if (e.m === 'Cardio' && e.t === 'cardio') {
+    if (/bici/.test(n)) return [20,0];
+    if (/trote/.test(n)) return [7.5,155];
+    if (/carrera/.test(n)) return [9,162];
+  }
+  return null;
+}
+
 function cxWalkChoice(cfg) {
+  if (window.FitIALib && FitIALib.loaded && !['playa', 'senderismo'].includes(cfg.walkPlace || 'auto')) {
+    const n = cxNewWalk(cfg);
+    if (n) return n;
+  }
   const beach = cxFirst(['Caminar en la playa'], cfg);
   if (cfg.walkPlace === 'playa' && beach) return beach.n;
   if (cfg.walkPlace === 'arena') { const a = cxFirst(['Caminar en arena'], cfg); if (a) return a.n; }
@@ -720,10 +798,11 @@ function cxCardioNames(cfg) {
   }
   return [...new Set(p)].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); });
 }
+let cxCurrentWalk = [];
 function cxEndItem(cfg, type, seconds, block = 'principal', index = 0) {
   let names;
   if (type === 'cardio' || type === 'hiit') names = cxCardioNames(cfg);
-  else names = [cxWalkChoice(cfg), 'Caminar', 'Caminata rápida', 'Marcha nórdica'].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); });
+  else names = [cxNewWalk(cfg, cxCurrentWalk) || cxWalkChoice(cfg), 'Caminar', 'Caminata rápida', 'Marcha nórdica'].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); });
   if (!names.length) names = cxCardioNames(cfg).concat(['Respiración y relajación']);
   // La caminata elegida se conserva; el cardio alterna actividades.
   const name = (type === 'cardio' || type === 'hiit') ? names[index % Math.min(names.length, 3)] : names[0];
@@ -781,7 +860,7 @@ function cxSegmentFor(e, segments) {
 function cxCandidates(cfg, type) {
   const ok = (names) => [...new Set(names)].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); }).map(name => ({ name }));
   const L = window.FitIALib;
-  const libT = (types, limit) => (L && L.loaded) ? L.pick(cfg, e => types.includes(e.t) && cxUsable(e, cfg), limit).map(e => e.n) : [];
+  const libT = (types, limit) => (L && L.loaded) ? cxDiverseLib(L.list.filter(e => types.includes(e.t) && cxUsable(e, cfg)), limit) : [];
   if (type === 'box') { const base = ok(['Sombra de boxeo', 'Costal por rounds', 'Footwork de boxeo', 'Esquivas y slips', 'Sombra con desplazamientos', 'Jab-recto (1-2)', 'Defensa con bloqueos', 'Uppercut', 'Saltar la cuerda', 'Golpes al aire con mancuernas ligeras']); libT(['box'], 30).forEach(n => { if (!base.some(x => x.name === n)) base.push({ name: n }); }); return base; }
   if (type === 'hiit') { const base = ok(['Jumping jacks', 'Rodillas arriba', 'Talones al glúteo', 'Escaladores', 'Mountain climbers', 'Saltos de tijera laterales', 'Skipping', 'Sentadilla libre', 'Plancha', 'Dead bug']); libT(['hiit'], 30).forEach(n => { if (!base.some(x => x.name === n)) base.push({ name: n }); }); return base; }
   if (type === 'movilidad') { const base = ['Gato-vaca', 'Rotación de tronco', 'Balanceo de piernas', 'Estiramiento de cadera (zancada baja)', 'Postura del niño', 'Cobra', 'Rotación de columna acostado', 'Estiramiento de isquiotibiales', 'Estiramiento de pecho en puerta', 'Estiramiento de glúteo (figura 4)', 'Bird dog', 'Respiración y relajación'].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); }).map(name => ({ name })); libT(['movilidad', 'estiramiento'], 20).forEach(n => { if (!base.some(x => x.name === n)) base.push({ name: n }); }); return base; }
@@ -813,7 +892,15 @@ function cxMakeExercise(cfg, type, remaining, all, block = 'principal') {
         (cfg.goal === 'bajar' || cfg.goal === 'resistencia' || cfg.intensity === 'alta' || cfg.walkStyle === 'intervalos')) {
       const jog = cxFirst(['Trotar'], cfg);
       const jogOk = !cxGentle(cfg) && !cxHas(cfg, 'rodilla') && !cxHas(cfg, 'tobillo') && cfg.intensity !== 'suave' && jog;
-      const fast = jogOk ? jog.n : (cxFirst(['Caminata rápida', 'Caminar'], cfg) || {}).n;
+      let fast = jogOk ? jog.n : (cxFirst(['Caminata rápida', 'Caminar'], cfg) || {}).n;
+      if (!jogOk && window.FitIALib && FitIALib.loaded && !['playa', 'senderismo'].includes(cfg.walkPlace || 'auto')) {
+        const base = cxWalkChoice(cfg);
+        const bl = cxByName(base);
+        if (bl && bl.xl) {
+          const candidates = FitIALib.list.filter(e => e.t === 'caminar' && /intervalos/.test(e.n) && cxUsable(e, cfg) && (bl.eq.includes('caminadora') ? e.eq.includes('caminadora') : !e.eq.length) && (FitIALib.family(e.n) === FitIALib.family(base)));
+          if (candidates.length) fast = candidates[0].n;
+        }
+      }
       if (fast) {
         const fastSec = jogOk ? 60 : 120, slowSec = jogOk ? 120 : 60;
         const rounds = clamp(Math.floor((remaining * 0.4 - 40) / (fastSec + slowSec)), 2, cxSafe() ? 6 : 8);
@@ -827,16 +914,24 @@ function cxMakeExercise(cfg, type, remaining, all, block = 'principal') {
     if (remaining > 35 * 60 + 120) size = remaining > 65 * 60 ? Math.round(remaining / 3) : Math.round(remaining / 2);
     if (size < 100 && remaining < 100) return null;
     const index = list.filter(cxIsEndurance).length;
-    return cxEndItem(cfg, type, size, block, index);
+    cxCurrentWalk = list.map(x => x.name);
+    try { return cxEndItem(cfg, type, size, block, index); } finally { cxCurrentWalk = []; }
   }
-  const candidates = cxCandidates(cfg, type);
+  let candidates = cxCandidates(cfg, type);
   if (!candidates.length) return null;
+  const famKey = name => window.FitIALib && FitIALib.loaded ? FitIALib.family(name) : name;
   const counts = new Map();
-  list.forEach(e => counts.set(e.name, (counts.get(e.name) || 0) + 1));
+  list.forEach(e => { const k = famKey(e.name); counts.set(k, (counts.get(k) || 0) + 1); });
+  if (window.FitIALib && FitIALib.loaded) {
+    const max = FitIALib.maxFamily(cfg.minutes);
+    const fresh = candidates.filter(c => (counts.get(famKey(c.name)) || 0) < max);
+    if (fresh.length) candidates = fresh;
+    else if (cfg.minutes < 60) return null;
+  }
   let choice = candidates[0], best = Infinity;
   // Entre los menos usados, se alterna con ejercicios de la biblioteca ampliada.
   const order = (window.FitIALib && FitIALib.loaded) ? qrShuffle(candidates) : candidates;
-  order.forEach(c => { const n = counts.get(c.name) || 0; if (n < best) { best = n; choice = c; } });
+  order.forEach(c => { const n = counts.get(famKey(c.name)) || 0; if (n < best) { best = n; choice = c; } });
   let e;
   if (type === 'box') {
     const round = cxRoundLen(cfg), rest = cxGentle(cfg) ? 60 : 45;
@@ -1166,7 +1261,7 @@ async function cxGenerate(cfg, opts = {}) {
   }
   try {
     const allowed = cxAllowedForAI(cfg);
-    const system = SAFETY_SYS + ' Eres entrenador. Crea UNA sesión en español de México con esta estructura: calentamiento, bloque principal, finalizador opcional y vuelta a la calma con estiramientos. Usa solo nombres exactos de la lista permitida. Respeta equipo, lesiones, nivel e intensidad. La duración real debe ser exactamente los minutos indicados (máximo ±10%). Calcula cada ejercicio así: trabajo por serie = promedio de repeticiones × 3.5 segundos, o los segundos indicados; suma descanso entre series; suma 40 segundos de transición por ejercicio principal o finalizador y 30 segundos por ejercicio de calentamiento o vuelta a la calma. Box: cada round más los descansos entre rounds. Caminata y cardio: duración completa. Llena las sesiones largas con más ejercicios, circuitos y bloques de caminata o cardio, sin superar los límites de seguridad. Una sesión de 90 minutos para bajar grasa puede ser: 10 min de calentamiento, 45 min de fuerza o box, 25 min de caminata o cardio y 10 min de vuelta a la calma. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7, descansos suficientes, nada extremo. ' +
+    const system = SAFETY_SYS + ' Eres entrenador. Crea UNA sesión en español de México con esta estructura: calentamiento, bloque principal, finalizador opcional y vuelta a la calma con estiramientos. Usa solo nombres exactos de la lista permitida. Prioriza variedad: usa como máximo una variante de cada movimiento base en sesiones de menos de 60 minutos y dos en sesiones largas. En caminatas, incluye las opciones nuevas de caminata al aire libre o en caminadora según el tipo de caminata elegido. Respeta equipo, lesiones, nivel e intensidad. La duración real debe ser exactamente los minutos indicados (máximo ±10%). Calcula cada ejercicio así: trabajo por serie = promedio de repeticiones × 3.5 segundos, o los segundos indicados; suma descanso entre series; suma 40 segundos de transición por ejercicio principal o finalizador y 30 segundos por ejercicio de calentamiento o vuelta a la calma. Box: cada round más los descansos entre rounds. Caminata y cardio: duración completa. Llena las sesiones largas con más ejercicios, circuitos y bloques de caminata o cardio, sin superar los límites de seguridad. Una sesión de 90 minutos para bajar grasa puede ser: 10 min de calentamiento, 45 min de fuerza o box, 25 min de caminata o cardio y 10 min de vuelta a la calma. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7, descansos suficientes, nada extremo. ' +
       'Responde SOLO JSON: {"nombre":"...","calentamiento":[{"nombre":"...","segundos":60}],"ejercicios":[{"nombre":"...","tipo":"reps|time|rounds","series":3,"reps":"10-12","segundos":0,"descanso":60,"rpe":6,"tempo":"2-0-2","notas":"...","combos":["1-2"]}],"finalizador":[{"nombre":"...","tipo":"time","series":2,"segundos":60,"descanso":30}],"vueltaALaCalma":[{"nombre":"...","segundos":30}]}';
     const user = JSON.stringify({
       minutosTotales: cfg.minutes, segundosTotales: cfg.minutes * 60,
@@ -1193,17 +1288,18 @@ async function cxGenerate(cfg, opts = {}) {
 }
 // Lista permitida para la IA: biblioteca original + muestra variada de la ampliada que cumple material, nivel y lesiones.
 function cxAllowedForAI(cfg) {
-  const base = EXERCISES.filter(e => !e.xl && (cxUsable(e, cfg) || e.m === 'Movilidad')).map(e => e.n + ' | ' + e.m + ' | ' + e.e);
+  const base = EXERCISES.filter(e => !e.xl && (cxUsable(e, cfg) || (e.m === 'Movilidad' && cxEquipOk(e, cfg) && cxInjuryOk(e, cfg))));
   const L = window.FitIALib;
-  if (!L || !L.loaded) return base;
-  const ok = L.list.filter(e => cxUsable(e, cfg) || ((e.m === 'Movilidad') && cxInjuryOk(e, cfg)));
-  const groups = new Map();
-  ok.forEach(e => { const k = e.p + '|' + (e.eq.join('+') || 'pc'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
-  const lists = [...groups.values()].map(g => g.filter(e => (e.n.match(/,/g) || []).length <= 1).concat(g.filter(e => (e.n.match(/,/g) || []).length > 1)));
-  const out = [];
-  for (let j = 0; out.length < 320 && lists.some(l => l[j]); j++) lists.forEach(l => { if (l[j] && out.length < 320) out.push(l[j]); });
-  return base.concat(out.map(e => e.n + ' | ' + e.m + ' | ' + e.e));
+  if (!L || !L.loaded) return base.map(e => e.n + ' | ' + e.m + ' | ' + e.e);
+  const ok = L.list.filter(e => cxUsable(e, cfg) && (!cxIsGenericInterval(e)) );
+  const walks = cxWalkOptions(cfg).map(cxByName).filter(Boolean).slice(0, 24);
+  const walkIntervals = L.list.filter(e => e.t === 'caminar' && cfg.walkStyle !== 'continuo' && /intervalos/.test(e.n) && cxUsable(e, cfg) && walks.some(w => L.family(w.n) === L.family(e.n)));
+  const pool = ok.filter(e => e.t !== 'caminar');
+  const sampled = L.sample(pool, cfg, 320, 2);
+  const out = [...new Set(walks.concat(walkIntervals.slice(0, 8), sampled, base))];
+  return out.map(e => e.n + ' | ' + e.m + ' | ' + e.e);
 }
+function cxIsGenericInterval(e) { return e.t === 'caminar' && /intervalos/.test(e.n); }
 function cxFromAI(data, cfg) {
   const base = cxLocal(cfg);
   const safe = cxSafe();
@@ -1241,6 +1337,19 @@ function cxFromAI(data, cfg) {
   const wantsWalk = (cfg.focus || []).includes('caminar') || cfg.goal === 'caminar';
   const isWalk = (e) => /camin|senderismo|marcha/i.test(e.name);
   const fin = (Array.isArray(data.finalizador) ? data.finalizador : []).slice(0, 10).map(x => conv(x, 'final')).filter(Boolean);
+  if (window.FitIALib && FitIALib.loaded) {
+    const counts = new Map(), max = FitIALib.maxFamily(cfg.minutes);
+    const keep = e => {
+      if (isWalk(e) || cxIsEndurance(e)) return true;
+      const f = FitIALib.family(e.name), n = counts.get(f) || 0;
+      if (n >= max) return false;
+      counts.set(f, n + 1); return true;
+    };
+    const u = uniq.filter(keep), f = fin.filter(keep);
+    // Conserva al menos un ejercicio de box si la IA propuso box.
+    uniq.splice(0, uniq.length, ...u);
+    fin.splice(0, fin.length, ...f);
+  }
   if (wantsWalk && !uniq.some(isWalk) && !fin.some(isWalk)) {
     const lw = base.exercises.concat(base.finisherItems).filter(isWalk);
     if (lw.length) fin.push(...lw.map(e => ({ ...e, block: 'final' })));
@@ -1267,6 +1376,9 @@ function cxSwapOptions(r, block, i) {
     const extra = FitIALib.list.filter(e => lib.xl ? (e.p === lib.p || e.m === lib.m) : (e.m === lib.m || (lib.m === 'Boxeo' && e.t === 'box')));
     pool = pool.concat(extra);
   }
+  if (window.FitIALib && FitIALib.loaded && lib && (old.focus === 'caminar' || lib.t === 'caminar')) {
+    pool = FitIALib.list.filter(e => e.t === 'caminar' && !/intervalos|nocturna|matutina/.test(e.n)).concat(pool.filter(e => e && /camin|senderismo|marcha/i.test(e.n)));
+  }
   const seen = new Set();
   pool = pool.filter(e => e && !seen.has(e.n) && seen.add(e.n) && !inUse.has(e.n) && cxUsable(e, cfg));
   pool.sort((a, b) => ((lib && b.m === lib.m) - (lib && a.m === lib.m)) || ((lib && b.e === lib.e) - (lib && a.e === lib.e)));
@@ -1282,6 +1394,9 @@ function cxSwap(r, block, i, name) {
   let n;
   if (pick.m === 'Boxeo') n = { ...old, name: pick.n, type: 'rounds' };
   else if (pick.grp) { n = { ...old, name: pick.n, type: old.type === 'rounds' && pick.lt !== 'rounds' ? 'time' : old.type }; if (n.type === 'time' || n.type === 'distance') n.notes = (old.interval ? '' : '') + cxPaceText(pick.n, Math.round(cxWorkSec(old) * num(old.sets, 1) / 60), cfg); }
+  else if (pick.xl && (pick.t === 'caminar' || pick.t === 'cardio') && cxIsEndurance(old)) {
+    n = { ...old, name: pick.n, type: 'time' }; n.notes = cxPaceText(pick.n, Math.round(cxWorkSec(old) * num(old.sets, 1) / 60), cfg);
+  }
   else { n = cxStrengthEx(pick.n, old.pattern || cxPatternOf(pick.n), cfg, old.focus); n.sets = old.sets; n.block = old.block; if (old.notes && /Finalizador|Complementario/.test(old.notes)) n.notes = old.notes; }
   n.block = old.block || 'principal';
   if (r.timing === 2) {
@@ -1493,7 +1608,7 @@ function cxConfigHtml(cfg) {
   h += '<h3 style="margin-top:18px">2. ¿Qué quieres entrenar?</h3><p class="small muted" style="margin:4px 0 0">Puedes elegir varias opciones. Combina por ejemplo Box + Caminar.</p>' +
     cxChips(CX_FOCUS, 'focus', k => cfg.focus.includes(k), true);
   if (cfg.focus.includes('caminar') || cfg.goal === 'caminar') {
-    h += '<label class="f">Tipo de caminata</label>' + cxChips([['auto', 'Donde sea'], ['playa', '🏖️ En la playa'], ['arena', 'En arena'], ['inclinada', 'Con pendiente'], ['senderismo', 'Senderismo']], 'place', k => (cfg.walkPlace || 'auto') === k) +
+    h += '<label class="f">Tipo de caminata</label>' + cxChips([['auto', 'Donde sea'], ['playa', '🏖️ En la playa'], ['arena', 'En arena'], ['inclinada', 'Con pendiente'], ['senderismo', 'Senderismo'], ['aire', '🌳 Al aire libre'], ['interiores', 'En interiores']].concat((cfg.equip || []).includes('caminadora') ? [['caminadora', '🏃 En caminadora']] : []), 'place', k => (cfg.walkPlace || 'auto') === k) +
       '<label class="f">Estilo</label>' + cxChips([['auto', 'Automático'], ['continuo', 'Continua'], ['intervalos', 'Intervalos caminar-trotar']], 'style', k => (cfg.walkStyle || 'auto') === k);
   }
   h += '<h3 style="margin-top:18px">3. Tu objetivo</h3>' + cxChips(CX_GOALS, 'goal', k => cfg.goal === k);

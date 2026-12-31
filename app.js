@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.9.5';
+const APP_VERSION = '1.9.6';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -320,6 +320,7 @@ function render() {
   view().innerHTML = '<div class="screen">' + fn() + '</div>';
   if (!S.onboarded) showOnboarding(); else $('#onb')?.remove();
   const xlTab = document.getElementById('xlLibTab'); if (xlTab && window.FitIALib) FitIALib.bindLibView(xlTab);
+  if (window.FitIALib && document.getElementById('plEquip')) FitIALib.bindSelector('plEquip', sel => { PLAN_CFG.equip = sel; });
 }
 function applyTheme() {
   const t = S.settings.theme === 'light' ? 'light' : 'dark';
@@ -1615,7 +1616,12 @@ function planText(src) {
 
 /* ===================== RUTINAS ===================== */
 let R_TAB = 'mias';
-const exByName = (n) => EXERCISES.find(e => e.n === n);
+let EX_INDEX = new Map(), EX_INDEX_N = 0;
+const exByName = (n) => {
+  if (EX_INDEX_N > EXERCISES.length) { EX_INDEX = new Map(); EX_INDEX_N = 0; }
+  while (EX_INDEX_N < EXERCISES.length) { const e = EXERCISES[EX_INDEX_N++]; if (e && !EX_INDEX.has(e.n)) EX_INDEX.set(e.n, e); }
+  return EX_INDEX.get(n) || (window.FitIALib && FitIALib.aliases ? FitIALib.aliases.get(n) : undefined);
+};
 const MUSCLES = [...new Set(EXERCISES.map(e => e.m))];
 function rx(name, sets, reps, rest = 60, extra = {}) { return { name, sets, reps, kg: 0, rest, ...extra }; }
 const TEMPLATES = [
@@ -2507,11 +2513,12 @@ let PLAN_CFG = { days: 4, minutes: 45, level: 'principiante', equip: ['gym', 'co
 const EQUIPS = [['gym', '🏋️ Gym (pesas/máquinas)'], ['costal', '🥊 Costal'], ['guantes', '🧤 Guantes'], ['cuerda', '🪢 Cuerda'], ['mancuernas', '🏠 Mancuernas en casa'], ['nada', '🤸 Sin equipo']];
 function planHtml() {
   const c = PLAN_CFG;
+  if (window.FitIALib) c.equip = FitIALib.savedEquip() || FitIALib.expandEquip(c.equip);
   let h = '<div class="card"><h3>Plan semanal con IA</h3><p class="small muted">Se adapta a tu objetivo, nivel y equipo. Incluye calentamiento y vuelta a la calma.</p>' +
     '<label class="f">Nivel</label><div class="seg" id="plLevel">' + [['principiante', 'Principiante'], ['intermedio', 'Intermedio'], ['avanzado', 'Avanzado']].map(([k, l]) => '<button data-v="' + k + '" class="' + (c.level === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>' +
     '<label class="f">Días por semana: <b id="plDaysL">' + c.days + '</b></label><input type="range" id="plDays" min="2" max="6" value="' + c.days + '">' +
     '<label class="f">Minutos por sesión: <b id="plMinL">' + c.minutes + '</b></label><input type="range" id="plMin" min="20" max="90" step="5" value="' + c.minutes + '">' +
-    '<label class="f">Equipo disponible</label><div class="chips" style="flex-wrap:wrap" id="plEq">' + EQUIPS.map(([k, l]) => '<button class="chip ' + (c.equip.includes(k) ? 'on' : '') + '" data-v="' + k + '">' + l + '</button>').join('') + '</div>' +
+    '<label class="f">Materiales disponibles</label>' + (window.FitIALib ? FitIALib.selector('plEquip', c.equip) : '<div class="chips" style="flex-wrap:wrap" id="plEq">' + EQUIPS.map(([k, l]) => '<button class="chip ' + (c.equip.includes(k) ? 'on' : '') + '" data-v="' + k + '">' + l + '</button>').join('') + '</div>') +
     '<div class="row" style="margin-top:10px"><button class="btn primary block" data-act="plan-ai">✨ Generar con IA</button><button class="btn block" data-act="plan-local">Sin IA</button></div><div id="planOut" style="margin-top:12px"></div></div>';
   if (S.lastPlan) h += planResultHtml(S.lastPlan);
   return h;
@@ -2524,6 +2531,7 @@ function planResultHtml(plan) {
     '<button class="btn primary block" data-act="plan-save" style="margin-bottom:12px">💾 Guardar como rutinas (editables)</button>';
 }
 function localPlan() {
+  if (window.FitIALib && FitIALib.loaded) return expandedLocalPlan();
   const c = PLAN_CFG; const eq = c.equip; const gym = eq.includes('gym'); const db = eq.includes('mancuernas'); const box = eq.includes('costal') || eq.includes('guantes');
   const goal = S.goal.type; const sets = c.level === 'principiante' ? 3 : 4; const reps = goal === 'musculo' ? '8-10' : '10-12';
   const strength = gym ? [['Sentadilla goblet', 'Prensa de piernas'], ['Press de banca con mancuernas', 'Press de pecho en máquina'], ['Jalón al pecho', 'Remo en polea sentado'], ['Press de hombros con mancuernas'], ['Peso muerto rumano'], ['Plancha']]
@@ -2542,15 +2550,112 @@ function localPlan() {
   }
   return { titulo: 'Plan ' + goalLabel(goal).toLowerCase() + ' · ' + c.days + ' días', nota: 'Plan generado sin IA. Progresa poco a poco y cuida la técnica.', dias: days };
 }
+function expandedLocalPlan() {
+  const c = PLAN_CFG, L = FitIALib;
+  const cfg = { equip: L.expandEquip(c.equip), level: c.level, minutes: c.minutes };
+  const eq = cfg.equip;
+  const box = eq.includes('costal') || eq.includes('guantes') || eq.includes('manoplas');
+  const goal = S.goal.type, sets = c.level === 'principiante' ? 3 : 4, reps = goal === 'musculo' ? '8-10' : '10-12';
+  const available = EXERCISES.filter(e => L.safeFor(e, cfg));
+  const count = c.minutes <= 25 ? 4 : c.minutes <= 45 ? 6 : c.minutes <= 65 ? 7 : 9;
+  const days = [], weekCounts = new Map();
+
+  function choose(test, used) {
+    let pool = available.filter(e => test(e) && !used.has(L.family(e.n)));
+    if (!pool.length) return null;
+    // Limita el trabajo y favorece ejercicios sencillos y materiales seleccionados.
+    const sample = pool.length > 500 ? Array.from({length: 500}, () => pool[Math.floor(Math.random() * pool.length)]) : pool;
+    let best = null, bs = -Infinity;
+    for (const e of sample) {
+      const score = Math.random() * 1.5 + (L.reqOf(e).length ? 1 : 0) - (e.n.includes('(') ? .8 : 0) - (weekCounts.get(L.family(e.n)) || 0) * .8;
+      if (score > bs) { bs = score; best = e; }
+    }
+    used.add(L.family(best.n));
+    weekCounts.set(L.family(best.n), (weekCounts.get(L.family(best.n)) || 0) + 1);
+    return best;
+  }
+  const strength = e => e.xl ? ['fuerza','calistenia'].includes(e.t) : ['Pecho','Espalda','Piernas','Glúteos','Hombros','Brazos','Core','Calistenia'].includes(e.m);
+  for (let i = 0; i < c.days; i++) {
+    const used = new Set(), list = [];
+    let title, slots;
+    if (box && i % 2 === 0) {
+      title = 'Box y acondicionamiento';
+      slots = [e => e.m === 'Boxeo', e => e.m === 'Boxeo', e => e.m === 'Boxeo', e => e.t === 'caminar', e => strength(e) && e.m === 'Core', e => e.m === 'Cardio' && e.t !== 'hiit'];
+    } else if (i % 3 === 2) {
+      title = 'Caminata y acondicionamiento';
+      slots = [e => e.t === 'caminar', e => e.m === 'Cardio' && e.t === 'cardio', e => strength(e) && e.m === 'Piernas', e => strength(e) && e.m === 'Glúteos', e => strength(e) && e.m === 'Core', e => e.t === 'caminar'];
+    } else {
+      title = 'Fuerza cuerpo completo';
+      slots = [
+        e => strength(e) && (e.p === 'squat' || (!e.xl && /^Sentadilla/.test(e.n))),
+        e => strength(e) && e.m === 'Pecho',
+        e => strength(e) && e.m === 'Espalda',
+        e => strength(e) && e.m === 'Glúteos',
+        e => strength(e) && e.m === 'Hombros',
+        e => strength(e) && e.m === 'Core',
+        e => strength(e) && e.p === 'lunge',
+        e => strength(e) && e.m === 'Brazos'
+      ];
+    }
+    for (let j = 0; j < count - 1; j++) {
+      if (i % 3 === 2 && !(box && i % 2 === 0) && j >= slots.length) break;
+      let e = choose(slots[j % slots.length], used);
+      if (!e) e = choose(x => strength(x) || x.m === 'Cardio', used);
+      if (e) list.push(e);
+    }
+    // Caminata final en todos los días.
+    const lastWalk = choose(e => e.t === 'caminar' && !/intervalos|nocturna|hacia atrás/.test(e.n), used);
+    if (lastWalk) list.push(lastWalk);
+    days.push({
+      nombre: 'Día ' + (i + 1) + ' · ' + title,
+      calentamiento: '5 min: movilidad articular y marcha suave',
+      enfriamiento: '5 min: estiramientos de piernas, pecho y hombros + respiración',
+      ejercicios: list.map(e => {
+        if (e.t === 'caminar' || e.t === 'cardio') return { nombre:e.n, series:1, reps:Math.max(3, Math.min(20, Math.round((c.minutes - 10) / Math.max(3, list.length)))) + ' min', descanso:0, grupo:'' };
+        if (e.m === 'Boxeo') return { nombre:e.n, series:2, reps:qrSafe() ? '1-2 min' : '2 min', descanso:45, grupo:'' };
+        if (/^(Plancha|Hollow hold|Sentadilla en pared|Sentadilla isométrica)/.test(e.n)) return { nombre:e.n, series:Math.min(sets,3), reps:'30 s', descanso:45, grupo:'' };
+        return { nombre:e.n, series:sets, reps, descanso:60, grupo:'' };
+      })
+    });
+  }
+  return { titulo:'Plan ' + goalLabel(goal).toLowerCase() + ' · ' + c.days + ' días', nota:'Plan generado sin IA. Progresa poco a poco y cuida la técnica.', dias:days };
+}
+
 async function genPlanAI() {
+  if (window.FitIALib) await FitIALib.ensure();
   const c = PLAN_CFG;
   const out = $('#planOut'); if (out) out.innerHTML = '<div class="empty"><span class="spinner" style="border-top-color:var(--acc)"></span> Creando tu plan…</div>';
   try {
-    const names = EXERCISES.map(e => e.n).join(', ');
-    const txt = await aiChat([{ role: 'system', content: SAFETY_SYS + ' Diseña planes de entrenamiento seguros para principiantes cuando aplique, con calentamiento y vuelta a la calma. Usa preferentemente estos ejercicios: ' + names + '. Responde SOLO JSON: {"titulo":"...","nota":"...","dias":[{"nombre":"Día 1 · ...","calentamiento":"...","ejercicios":[{"nombre":"...","series":3,"reps":"10","descanso":60,"grupo":""}],"enfriamiento":"..."}]}' },
-    { role: 'user', content: profileContext() + ' Nivel: ' + c.level + '. Días por semana: ' + c.days + '. Minutos por sesión: ' + c.minutes + '. Equipo: ' + c.equip.map(k => EQUIPS.find(e => e[0] === k)[1]).join(', ') + '. Incluye box si hay costal o guantes. Para superseries/circuitos usa el campo grupo (A, B…).' }], { json: true });
+    const local = window.FitIALib && FitIALib.loaded ? expandedLocalPlan() : null;
+    const planCfg = { equip:c.equip, level:c.level, minutes:c.minutes };
+    const planPool = window.FitIALib ? EXERCISES.filter(e => FitIALib.safeFor(e, planCfg)) : EXERCISES;
+    const names = (window.FitIALib ? FitIALib.sample(planPool.filter(e => e.m !== 'Movilidad'), planCfg, 240, 2) : planPool).map(e => e.n).join(', ');
+    const txt = await aiChat([{ role: 'system', content: SAFETY_SYS + ' Diseña planes de entrenamiento seguros para principiantes cuando aplique, con calentamiento y vuelta a la calma. Usa únicamente estos ejercicios: ' + names + '. Responde SOLO JSON: {"titulo":"...","nota":"...","dias":[{"nombre":"Día 1 · ...","calentamiento":"...","ejercicios":[{"nombre":"...","series":3,"reps":"10","descanso":60,"grupo":""}],"enfriamiento":"..."}]}' },
+    { role: 'user', content: profileContext() + ' Nivel: ' + c.level + '. Días por semana: ' + c.days + '. Minutos por sesión: ' + c.minutes + '. Equipo: ' + (window.FitIALib ? FitIALib.labels(c.equip) : c.equip.map(k => (EQUIPS.find(e => e[0] === k) || [k,k])[1])).join(', ') + '. Incluye caminata. Evita repetir variantes del mismo movimiento en un mismo día. ' + '. Incluye box si hay costal o guantes. Para superseries/circuitos usa el campo grupo (A, B…).' }], { json: true });
     const plan = parseJSON(txt);
-    plan.dias = (plan.dias || []).map(d => ({ ...d, ejercicios: (d.ejercicios || []).map(e => ({ nombre: e.nombre, series: num(e.series, 3), reps: String(e.reps ?? '10'), descanso: num(e.descanso, 60), grupo: e.grupo || '' })) }));
+    plan.dias = (plan.dias || []).slice(0, c.days).map((d, di) => {
+      const used = new Set(), familias = new Map(), max = window.FitIALib ? FitIALib.maxFamily(c.minutes) : 99;
+      let ejercicios = (d.ejercicios || []).map(e => {
+        let name = e.nombre;
+        if (window.FitIALib) {
+          const lib = FitIALib.resolve(name);
+          if (!lib || !FitIALib.safeFor(lib, planCfg) || used.has(lib.n)) return null;
+          const f = FitIALib.family(lib.n);
+          if ((familias.get(f) || 0) >= max) return null;
+          familias.set(f, (familias.get(f) || 0) + 1); used.add(lib.n); name = lib.n;
+        }
+        return { nombre:name, series:clamp(num(e.series, 3), 1, 5), reps:String(e.reps ?? '10'), descanso:num(e.descanso, 60), grupo:e.grupo || '' };
+      }).filter(Boolean);
+      if (local && local.dias[di]) {
+        const target = Math.min(4, local.dias[di].ejercicios.length);
+        for (const alt of local.dias[di].ejercicios) {
+          if (ejercicios.length >= target) break;
+          const f = FitIALib.family(alt.nombre);
+          if (!familias.has(f)) { ejercicios.push(alt); familias.set(f, 1); }
+        }
+      }
+      return { ...d, ejercicios };
+    });
     if (!plan.dias.length) throw Object.assign(new Error('badjson'), { code: 'badjson' });
     S.lastPlan = plan; save(); render();
   } catch (e) { if (out) out.innerHTML = '<div class="note warn">' + esc(aiErrorMsg(e)) + ' Puedes usar "Sin IA".</div>'; }
@@ -3050,7 +3155,7 @@ document.addEventListener('click', async (ev) => {
     case 'coach-mic': listen(t => { const i = $('#coachIn'); if (i) i.value = (i.value + ' ' + t).trim(); }, el); break;
     case 'coach-clear': S.chat = []; save(); render(); break;
     case 'plan-ai': genPlanAI(); break;
-    case 'plan-local': S.lastPlan = localPlan(); save(); render(); break;
+    case 'plan-local': if (window.FitIALib) FitIALib.ensure().then(() => { S.lastPlan = localPlan(); save(); render(); }); else { S.lastPlan = localPlan(); save(); render(); } break;
     case 'plan-save': savePlan(); break;
     case 'menu-ai': genMenu(ds.k); break;
     case 'analyze-day': analyzeDay(); break;
@@ -3083,6 +3188,15 @@ function qrButton() {
 }
 function qrSafe() { const age = num(S.profile.age); return !age || age < 18; }
 function qrEquipment(e, cfg) {
+  if (window.FitIALib) {
+    if (FitIALib.equipOk(e, cfg)) return true;
+    // Compatibilidad con la rutina rápida anterior sin materiales indicados.
+    if (!cfg.equip.length && !cfg.xlStrict && cfg.focus && cfg.focus.includes('box')) {
+      const req = FitIALib.reqOf(e);
+      return req.length > 0 && req.every(k => ['costal', 'guantes', 'cuerda'].includes(k));
+    }
+    return false;
+  }
   const eq = e.e;
   let selected = cfg.equip.slice();
   if (['Peso corporal','Sin equipo'].includes(eq)) return true;
@@ -3102,6 +3216,7 @@ function qrEquipment(e, cfg) {
 }
 function qrAllowed(e) {
   if (!e || e.m === 'Movilidad') return false;
+  if (e.xl && window.FitIALib && (!FitIALib.levelOk(e, {}) || !FitIALib.safeFor(e, { equip: e.eq || [] }))) return false;
   if (qrSafe() && /Escalada|Esquí|Snowboard|Lucha|Rugby|Hockey/.test(e.n) && (S.profile.level || 'principiante') === 'principiante') return false;
   const beginner = (S.profile.level || 'principiante') === 'principiante';
   const advanced = /Muscle-up|Pistol squat|Salto al cajón|L-sit|Flexiones explosivas|Jumping lunges|Sprints|Peso muerto convencional|Sentadilla frontal|Remo al mentón|Rueda abdominal|Gancho al hígado/;
@@ -3124,8 +3239,8 @@ function qrPool(focus, cfg) {
       case 'abdomen': return e.m === 'Core';
       case 'full': return ['Pecho','Espalda','Piernas','Glúteos','Hombros','Core'].includes(e.m);
       case 'cardio': return e.m === 'Cardio' && !['Sprints','Burpees'].includes(e.n);
-      case 'hiit': return ['Jumping jacks','Burpees','Rodillas arriba','Talones al glúteo','Escaladores','Saltos de tijera laterales','Skipping','Mountain climbers','Sentadilla con salto','Sprints','Burpee de boxeador','Bear crawl'].includes(e.n);
-      case 'aire': return e.grp === 'aire';
+      case 'hiit': return (e.xl && e.t === 'hiit') || ['Jumping jacks','Burpees','Rodillas arriba','Talones al glúteo','Escaladores','Saltos de tijera laterales','Skipping','Mountain climbers','Sentadilla con salto','Sprints','Burpee de boxeador','Bear crawl'].includes(e.n);
+      case 'aire': return e.grp === 'aire' || !!(e.xl && !e.eq.length && (e.t === 'caminar' || (e.t === 'cardio' && !/intervalos/.test(e.n)) || /^Carrera|^Trote/.test(e.n) && e.m === 'Cardio' && e.t === 'cardio'));
       case 'deportes': return e.grp === 'deporte';
       case 'calistenia': return e.m === 'Calistenia' || (['Pecho','Espalda','Piernas'].includes(e.m) && ['Peso corporal','Barra de dominadas'].includes(e.e));
       default: return false;
@@ -3142,6 +3257,13 @@ function qrMake(e, focus) {
     if (e.lt === 'distance') return { ...base, type:'distance', reps:'', dist:0, distUnit:'km', time:mins*60, timeUnit:'min', rest:0, notes:'Registra el tiempo y, si puedes, la distancia. Ritmo cómodo y constante.' };
     if (e.lt === 'rounds') return { ...base, type:'rounds', reps:'', time: safe ? 90 : 120, timeUnit:'s', rest:60, sets:3, notes:'Solo técnica y trabajo controlado, nunca sparring.' };
     return { ...base, type:'time', reps:'', time:mins*60, timeUnit:'min', rest:0, notes:'Ritmo moderado: debes poder hablar. Registra el tiempo.' };
+  }
+  if (e.xl && (focus === 'aire' || focus === 'cardio') && (e.t === 'caminar' || e.t === 'cardio')) {
+    const mins = focus === 'aire' ? (beginner || safe ? 20 : 30) : 5;
+    return { ...base, type:'time', reps:'', time:mins*60, timeUnit:'min', rest:focus === 'aire' ? 0 : 30, notes:e.t === 'caminar' ? 'Caminata a ritmo en el que puedas hablar.' : 'Ritmo moderado: debes poder hablar.' };
+  }
+  if (e.xl && /^(Plancha|Hollow hold|Sentadilla en pared|Sentadilla isométrica)/.test(e.n) && !/arriba-abajo|toque de hombro|rodilla al codo/.test(e.n)) {
+    return { ...base, type:'time', reps:'', time:beginner ? 20 : safe ? 30 : 40, timeUnit:'s', rest:safe ? 45 : 35, notes:'Mantén la postura y respira constante.' };
   }
   if (focus === 'box') {
     const round = beginner ? (safe ? 60 : 90) : level === 'intermedio' ? 120 : 180;
@@ -3190,6 +3312,13 @@ function qrShuffle(a) {
 }
 function qrPick(focus, cfg, used) {
   let pool=qrPool(focus,cfg).filter(e=>!used.has(e.n));
+  if (pool.length && window.FitIALib && FitIALib.loaded) {
+    const counts = new Map();
+    used.forEach(n => { const f = FitIALib.family(n); counts.set(f, (counts.get(f) || 0) + 1); });
+    const fresh = pool.filter(e => (counts.get(FitIALib.family(e.n)) || 0) < FitIALib.maxFamily(cfg.minutes));
+    if (fresh.length) pool = fresh;
+    else if (!cfg.qrAllowRepeat) return null;
+  }
   if (!pool.length) return null;
   const level=S.profile.level||'principiante';
   const preferred = {
@@ -3211,6 +3340,7 @@ function qrPick(focus, cfg, used) {
     let score=Math.random();
     if(preferred.includes(e.n))score+=.8;
     if(e.e==='Mancuernas'||e.e==='Máquina'||/Barra/.test(e.e))score+=.15;
+    if(e.xl&&window.FitIALib){score+=.45;if(e.eq&&e.eq.length)score+=.5;if(e.n.includes('('))score-=.3;}
     if(level==='principiante'&&/diamante|declinadas|Dominadas|Pike|Burpees/.test(e.n))score-=.7;
     if(focus==='full'){
       const usedMuscles=[...used].map(n=>exByName(n)?.m);
@@ -3358,11 +3488,16 @@ function qrLocal(cfg) {
   return qrBase(cfg,qrComplete(qrSort(list,cfg),cfg),'local');
 }
 async function qrGenerate(cfg) {
+  if(window.FitIALib)await FitIALib.ensure();
   if(!getKey()||!isOnline()){
     const r=qrLocal(cfg);r.fallback=isOnline()?'Sin clave de IA: se creó con el generador sin conexión.':'Sin conexión: se creó con el generador sin conexión.';return r;
   }
   const allowed=new Map();
-  cfg.focus.forEach(f=>qrPool(f,cfg).forEach(e=>{if(!allowed.has(e.n))allowed.set(e.n,{n:e.n,focus:[]});allowed.get(e.n).focus.push(f);}));
+  cfg.focus.forEach(f=>{
+    const full=qrPool(f,cfg);
+    const pool=window.FitIALib&&FitIALib.loaded?FitIALib.sample(full,cfg,Math.max(40,Math.floor(240/cfg.focus.length)),2):full;
+    pool.forEach(e=>{if(!allowed.has(e.n))allowed.set(e.n,{n:e.n,focus:[]});allowed.get(e.n).focus.push(f);});
+  });
   const phases=qrPhases(cfg.minutes);
   const system=SAFETY_SYS+' Eres entrenador. Crea UNA rutina en español de México. Usa únicamente ejercicios de la lista permitida, con sus nombres exactos. Incluye todas las categorías elegidas. Ordena los ejercicios de forma lógica: fuerza principal antes que accesorios, y cardio o intervalos al final si se combinan con fuerza. El tiempo total debe incluir calentamiento y vuelta a la calma. '+
     'No uses ejercicios hasta el fallo ni pesos máximos. En box solo técnica y sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida mantén intensidad moderada (RPE máximo 7), descansos suficientes y nada de ejercicios extremos. '+
@@ -3384,7 +3519,8 @@ async function qrGenerate(cfg) {
     const seen=new Set(),list=[];
     data.ejercicios.slice(0,12).forEach(x=>{
       if(!x||typeof x!=='object')return;
-      const e=exByName(x.nombre);if(!e||!allowed.has(e.n)||seen.has(e.n))return;
+      const e=window.FitIALib?FitIALib.resolve(x.nombre):exByName(x.nombre);if(!e||!allowed.has(e.n)||seen.has(e.n))return;
+      if(window.FitIALib&&FitIALib.loaded&&[...seen].filter(n=>FitIALib.family(n)===FitIALib.family(e.n)).length>=FitIALib.maxFamily(cfg.minutes))return;
       const fs=allowed.get(e.n).focus, f=fs.includes(x.categoria)?x.categoria:fs[0];
       const base=qrMake(e,f), safe=qrSafe();
       seen.add(e.n);
@@ -3422,7 +3558,7 @@ async function qrGenerate(cfg) {
 }
 function quickRoutineSheet() {
   const prev=S.quickPrefs||{};
-  const cfg={minutes:clamp(num(prev.minutes,30)||30,5,120),focus:Array.isArray(prev.focus)?prev.focus.filter(f=>QR_FOCUS.some(x=>x[0]===f)):[],equip:Array.isArray(prev.equip)?prev.equip.filter(k=>EQUIPS.some(x=>x[0]===k)||k==='dominadas'):[]};
+  const cfg={minutes:clamp(num(prev.minutes,30)||30,5,120),focus:Array.isArray(prev.focus)?prev.focus.filter(f=>QR_FOCUS.some(x=>x[0]===f)):[],equip:window.FitIALib?(FitIALib.savedEquip()||FitIALib.expandEquip(prev.equip||[])):Array.isArray(prev.equip)?prev.equip.filter(k=>EQUIPS.some(x=>x[0]===k)||k==='dominadas'):[]};
   let closed=false,r=null,saved=false;
   const sh=openSheet('✨ Rutina con IA','<div id="qrBody"></div>',{footer:'<div id="qrFooter" style="width:100%;display:flex;gap:8px"></div>',onClose:()=>{closed=true;}});
   const body=$('#qrBody',sh.el),footer=$('#qrFooter',sh.el);
@@ -3433,11 +3569,12 @@ function quickRoutineSheet() {
     body.innerHTML='<h3>1. ¿Cuánto tiempo tienes?</h3><div class="chips qr-chips">'+std.map(n=>'<button class="chip '+(!custom&&cfg.minutes===n?'on':'')+'" data-time="'+n+'">'+n+' min</button>').join('')+'<button class="chip '+(custom?'on':'')+'" data-time="custom">Otro</button></div>'+
       (custom?'<label class="f">Minutos (5 a 120)</label><input class="inp" type="number" id="qrCustom" min="5" max="120" step="1" inputmode="numeric" value="'+cfg.minutes+'">':'')+
       '<h3 style="margin-top:18px">2. ¿Qué quieres entrenar?</h3><p class="small muted" style="margin:4px 0 8px">Puedes elegir varias opciones.</p><div class="chips qr-chips">'+QR_FOCUS.map(([k,l])=>'<button class="chip '+(cfg.focus.includes(k)?'on':'')+'" data-focus="'+k+'" aria-pressed="'+cfg.focus.includes(k)+'">'+l+'</button>').join('')+'</div>'+
-      '<h3 style="margin-top:18px">Equipo disponible <span class="small muted">(opcional)</span></h3><p class="small muted" style="margin:4px 0 8px">Sin selección se usa peso corporal; en Box también se incluye equipo de box.</p><div class="chips qr-chips">'+[...EQUIPS,['dominadas','Barra de dominadas']].map(([k,l])=>'<button class="chip '+(cfg.equip.includes(k)?'on':'')+'" data-eq="'+k+'" aria-pressed="'+cfg.equip.includes(k)+'">'+l+'</button>').join('')+'</div>'+
+      (window.FitIALib ? '<h3 style="margin-top:18px">Materiales disponibles</h3>'+FitIALib.selector('qrEquip',cfg.equip) : '<h3 style="margin-top:18px">Equipo disponible</h3><div class="chips qr-chips">'+EQUIPS.map(([k,l])=>'<button class="chip '+(cfg.equip.includes(k)?'on':'')+'" data-eq="'+k+'" aria-pressed="'+cfg.equip.includes(k)+'">'+l+'</button>').join('')+'</div>')+
       '<div class="note" style="margin-top:16px">Objetivo: <b>'+esc(goalLabel(S.goal.type))+'</b> · Nivel: <b>'+esc(S.profile.level||'principiante')+'</b><br>'+(online?'La IA preparará ejercicios, series, descansos, calentamiento y vuelta a la calma.':'Se creará automáticamente sin conexión con ejercicios de la biblioteca.')+'</div>';
     footer.innerHTML='<button class="btn primary block" id="qrGo">✨ Crear mi rutina</button>';
     $$('[data-time]',body).forEach(b=>b.onclick=()=>{syncCustom();if(b.dataset.time==='custom')custom=true;else{custom=false;cfg.minutes=+b.dataset.time;}config();});
     $$('[data-focus]',body).forEach(b=>b.onclick=()=>{syncCustom();const f=b.dataset.focus;cfg.focus=cfg.focus.includes(f)?cfg.focus.filter(x=>x!==f):[...cfg.focus,f];config();});
+    if(window.FitIALib)FitIALib.bindSelector('qrEquip',sel=>{syncCustom();cfg.equip=sel;});
     $$('[data-eq]',body).forEach(b=>b.onclick=()=>{
       syncCustom();const k=b.dataset.eq;
       if(cfg.equip.includes(k))cfg.equip=cfg.equip.filter(x=>x!==k);
@@ -3453,6 +3590,7 @@ function quickRoutineSheet() {
     if(!Number.isInteger(Number(cfg.minutes))||num(cfg.minutes)<5||num(cfg.minutes)>120){toast('Elige un tiempo de 5 a 120 minutos');return;}
     if(!cfg.focus.length){toast('Elige al menos una cosa para entrenar');return;}
     cfg.minutes=Number(cfg.minutes);
+    if(window.FitIALib)cfg.xlStrict=true;
     S.quickPrefs=copyData(cfg);save();requestPersistence();
     body.innerHTML='<div class="empty" style="padding:45px 10px"><div style="font-size:36px;margin-bottom:12px">✨</div><b>Preparando tu rutina…</b><p class="small">Adaptándola a '+cfg.minutes+' minutos y a tu perfil.</p></div>';
     footer.innerHTML='';
