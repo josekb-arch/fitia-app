@@ -155,7 +155,8 @@ const CHAL30_LIST = [
 function openChallenges30() {
   fpEnsure();
   let activeId = CHAL30_LIST[0].id;
-  const sh = openSheet('🎯 Retos de 30 días', '<div id="c30Body"></div>');
+  const sh = openSheet('🎯 Retos', '<div id="ccBody"></div><div class="cc-title">Retos de 30 días</div><div id="c30Body"></div>');
+  if (typeof ccMount === 'function') ccMount($('#ccBody', sh.el));
   const body = $('#c30Body', sh.el);
 
   const draw = () => {

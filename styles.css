@@ -325,3 +325,36 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 [data-large-text="1"]{font-size:118%}
 [data-large-text="1"] .small{font-size:14px}
 [data-large-text="1"] .btn{font-size:16px}
+
+/* Retos personalizados */
+.cc-title{font-size:16px;font-weight:800;margin:16px 0 10px}
+.cc-create{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cc-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}
+.cc-fields>div{min-width:0}
+.cc-create .btn,.cc-fields>.btn{white-space:normal;padding-left:8px;padding-right:8px}
+.cc-wrap{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.cc-emojis .chip{padding:7px 10px;font-size:19px}
+.cc-card{overflow-wrap:anywhere}
+.cc-grid{margin-top:12px}
+.cc-grid .c30-day{height:auto;min-height:43px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:2px;min-width:0}
+.cc-grid small{font-size:8.5px;font-weight:500;white-space:nowrap}
+.c30-day.rest{background:transparent;border-style:dashed;opacity:.75}
+.c30-day.partial{border-color:var(--orange);color:var(--orange)}
+.c30-day.deload:not(.on){border-color:var(--blue);color:var(--blue)}
+.cc-grid .c30-day.today,.cc-grid .c30-day.selected{outline:2px solid var(--acc);outline-offset:0}
+.cc-grid .c30-day:disabled{opacity:.4}
+.cc-legend{font-size:11px;margin-top:7px}
+.cc-today{margin-bottom:8px;line-height:1.6}
+.cc-check{display:flex;flex-direction:column;gap:7px}
+.cc-inputrow{display:flex;align-items:center;gap:8px}
+.cc-inputrow .inp{padding:9px 10px;min-width:0}
+.cc-unitlabel{flex:0 0 auto;max-width:90px;overflow-wrap:anywhere}
+.cc-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.cc-actions .btn{padding:7px 9px;font-size:12px}
+.cc-msg{background:rgba(255,181,71,.12);border:1px solid rgba(255,181,71,.4);border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5;margin-top:10px}
+.cc-sticky{margin-top:16px}
+.cc-history>summary{cursor:pointer;font-weight:700;margin:16px 0 10px}
+.cc-home-item{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.cc-plan-row{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px;font-size:13px;line-height:1.5}
+.cc-plan-row span{display:block;color:var(--muted)}
+#ccForm input[type=date],#ccaForm input[type=date]{min-width:0;padding-left:8px;padding-right:6px}
