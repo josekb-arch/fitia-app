@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -121,9 +121,19 @@ function beep(freq = 880, ms = 180) {
   } catch (e) { }
 }
 function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { } }
-function speak(text) {
+function speak(text, opts = {}) {
   if (!S.settings.voice || !('speechSynthesis' in window)) return;
-  try { const u = new SpeechSynthesisUtterance(text); u.lang = 'es-MX'; const v = speechSynthesis.getVoices().find(v => /es[-_]MX/i.test(v.lang)) || speechSynthesis.getVoices().find(v => /^es/i.test(v.lang)); if (v) u.voice = v; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) { }
+  try {
+    const u = new SpeechSynthesisUtterance(String(text || ''));
+    u.lang = 'es-MX';
+    u.volume = clamp(typeof S.settings.voiceVolume === 'number' ? S.settings.voiceVolume : 0.9, 0.05, 1);
+    u.rate = clamp(opts.rate || S.settings.voiceRate || 1.02, 0.7, 1.4);
+    const vs = speechSynthesis.getVoices();
+    const v = vs.find(v => /es[-_]MX/i.test(v.lang)) || vs.find(v => /^es/i.test(v.lang));
+    if (v) u.voice = v;
+    if (!opts.queue) speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  } catch (e) { }
 }
 const canVoice = () => !!(window.SpeechRecognition || window.webkitSpeechRecognition);
 function listen(onText, btn) {
@@ -1653,6 +1663,8 @@ function viewRutinas() {
   h += '<button class="btn primary block" data-act="describe-workout" style="margin-bottom:8px">✍️ Describe tu entreno</button>';
   h += '<button class="btn block" data-act="free-workout" style="margin-bottom:12px">📝 Registrar entreno libre</button>';
   h += '<div class="quick"><button data-act="train-pick"><span class="e">▶️</span>Entrenar</button><button data-act="open-timer"><span class="e">⏱️</span>Timer</button><button data-act="open-combos"><span class="e">🥊</span>Combos</button><button data-act="open-calendar"><span class="e">📅</span>Calendario</button></div>';
+  h += '<div class="quick"><button data-act="open-gps"><span class="e">📍</span>GPS</button><button data-act="open-hiit"><span class="e">⚡</span>HIIT</button><button data-act="open-punch"><span class="e">🥊</span>Golpes</button><button data-act="open-mobility"><span class="e">🧘</span>Movilidad</button></div>';
+  h += '<div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="open-box-guide">📖 Técnica box</button><button class="btn sm" data-act="open-box-plan">🗓️ Plan box 4 sem</button><button class="btn sm" data-act="open-metronome">🎵 Metrónomo</button></div>';
   if (R_TAB === 'mias') {
     h += '<button class="btn primary block" data-act="routine-new" style="margin-bottom:12px">＋ Nueva rutina</button>';
     if (!S.routines.length) h += '<div class="card empty">Aún no tienes rutinas. Crea una o agrega un programa.</div>';
@@ -2766,6 +2778,7 @@ function openSettings() {
   const sh = openSheet('Ajustes', '<div class="between"><div><b>Tema</b></div><div class="seg" id="themeSeg" style="width:180px"><button data-v="dark" class="' + (st.theme !== 'light' ? 'on' : '') + '">🌙 Oscuro</button><button data-v="light" class="' + (st.theme === 'light' ? 'on' : '') + '">☀️ Claro</button></div></div>' +
     '<div class="between" style="margin-top:12px"><b>🔊 Sonidos del timer</b><button class="switch ' + (st.sound ? 'on' : '') + '" id="swSound"></button></div>' +
     '<div class="between" style="margin-top:12px"><b>🗣️ Voz (combos y avisos)</b><button class="switch ' + (st.voice ? 'on' : '') + '" id="swVoice"></button></div>' +
+    '<div class="between" style="margin:6px 0 8px"><span class="small muted">Volumen coach de voz</span><div class="row" style="gap:6px"><input id="voiceVol" type="range" min="0.1" max="1" step="0.1" value="' + (typeof S.settings.voiceVolume === 'number' ? S.settings.voiceVolume : 0.9) + '" style="width:110px"><button class="btn sm ghost" id="voiceTest">🔊 Probar</button></div></div>' +
     '<hr class="sep"><h3>👤 Perfil</h3><button class="btn block" data-act="open-profile" style="margin-top:8px">Editar perfil y objetivo</button>' +
     limSettingsHtml() +
     '<hr class="sep"><h3>✨ Inteligencia artificial</h3><label class="f">Proveedor de IA</label><div class="seg" id="aiProvSeg" style="margin-top:4px"><button data-v="gemini" class="' + (getProvider() === 'gemini' ? 'on' : '') + '">Gemini (gratis)</button><button data-v="openai" class="' + (getProvider() === 'openai' ? 'on' : '') + '">OpenAI</button></div>' +
@@ -2788,6 +2801,8 @@ function openSettings() {
   $$('#themeSeg button', sh.el).forEach(b => b.onclick = () => { st.theme = b.dataset.v; save(); applyTheme(); $$('#themeSeg button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
   $('#swSound', sh.el).onclick = (e) => { st.sound = !st.sound; save(); e.currentTarget.classList.toggle('on', st.sound); };
   $('#swVoice', sh.el).onclick = (e) => { st.voice = !st.voice; save(); e.currentTarget.classList.toggle('on', st.voice); };
+  if ($('#voiceVol', sh.el)) $('#voiceVol', sh.el).oninput = (e) => { S.settings.voiceVolume = clamp(num(e.target.value, 0.9), 0.1, 1); save(); };
+  if ($('#voiceTest', sh.el)) $('#voiceTest', sh.el).onclick = () => { if (!S.settings.voice) { S.settings.voice = true; save(); $('#swVoice', sh.el)?.classList.add('on'); } speak('Coach de voz activado. ¡Vamos con todo!'); };
   cloudBindSettings(sh);
   const provSeg = $('#aiProvSeg', sh.el);
   if (provSeg) $$('button', provSeg).forEach(b => b.onclick = () => {
@@ -2826,7 +2841,7 @@ function downloadBlob(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 function openTools() {
-  openSheet('🧰 Herramientas', toolsGrid() + '<div class="section-title"><h2>Más</h2></div><div class="grid2"><button class="opt" style="margin:0" data-act="open-timer"><span class="e">⏱️</span>Temporizador</button><button class="opt" style="margin:0" data-act="open-combos"><span class="e">🥊</span>Combos de box</button><button class="opt" style="margin:0" data-act="open-calendar"><span class="e">📅</span>Calendario</button><button class="opt" style="margin:0" data-act="share-day"><span class="e">📤</span>Compartir mi día</button></div>');
+  openSheet('🧰 Herramientas', toolsGrid() + '<div class="section-title"><h2>Más</h2></div><div class="grid2"><button class="opt" style="margin:0" data-act="open-timer"><span class="e">⏱️</span>Temporizador</button><button class="opt" style="margin:0" data-act="open-combos"><span class="e">🥊</span>Combos de box</button><button class="opt" style="margin:0" data-act="open-calendar"><span class="e">📅</span>Calendario</button><button class="opt" style="margin:0" data-act="share-day"><span class="e">📤</span>Compartir mi día</button><button class="opt" style="margin:0" data-act="open-gps"><span class="e">📍</span>GPS ruta</button><button class="opt" style="margin:0" data-act="open-hiit"><span class="e">⚡</span>HIIT / Tabata</button><button class="opt" style="margin:0" data-act="open-punch"><span class="e">🥊</span>Contador golpes</button><button class="opt" style="margin:0" data-act="open-box-guide"><span class="e">📖</span>Guía de box</button><button class="opt" style="margin:0" data-act="open-box-plan"><span class="e">🗓️</span>Plan box 4 sem</button><button class="opt" style="margin:0" data-act="open-mobility"><span class="e">🧘</span>Movilidad 5 min</button><button class="opt" style="margin:0" data-act="open-metronome"><span class="e">🎵</span>Metrónomo BPM</button></div>');
 }
 function toolSheet(k) {
   if (k === 'perfil') { openProfile(); return; }

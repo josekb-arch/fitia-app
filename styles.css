@@ -296,3 +296,9 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 [data-theme="light"] #view .item .grow .lim-mark{color:#b42323}
 .lim-toggle{gap:12px;margin:10px 0}
 .lim-foot>.btn.danger{flex:0 0 auto}
+
+/* v1.6.0 */
+.metro-dot{width:68px;height:68px;border-radius:50%;margin:6px auto 12px;background:var(--card2);border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;transition:transform .08s ease,background .08s ease}
+.metro-dot.pulse{transform:scale(1.14);border-color:var(--acc);background:var(--acc-soft);color:var(--acc)}
+.metro-dot.acc-beat{background:var(--acc);color:var(--acc-ink)}
+.box-svg{width:88px;height:52px;flex:0 0 auto}

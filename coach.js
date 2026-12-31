@@ -1880,8 +1880,14 @@ function cxOpenGuide() {
   const announce = () => {
     beep(880, 180); vibrate([150, 80, 150]);
     const st = g.steps[g.idx];
-    if (st) speak(st.kind === 'DESCANSO' ? 'Descanso' : st.kind === 'TRANSICIÓN' ? 'Prepárate: ' + st.name : st.name);
-    else speak('Terminaste tu rutina');
+    if (!st) { speak('¡Terminaste tu rutina! Excelente trabajo.'); return; }
+    const remWork = g.steps.slice(g.idx + 1).filter(x => x.kind !== 'DESCANSO' && x.kind !== 'TRANSICIÓN').length;
+    if (st.kind === 'DESCANSO') speak('Descanso ' + st.sec + ' segundos');
+    else if (st.kind === 'TRANSICIÓN') speak('Se acabó el descanso. Prepárate para ' + st.name);
+    else {
+      const prefix = remWork === 0 ? 'Último bloque: ' : '';
+      speak(prefix + st.name + (st.detail ? '. ' + st.detail : ''));
+    }
   };
   const close = () => {
     tick(false);
@@ -1894,7 +1900,7 @@ function cxOpenGuide() {
     const st = g.steps[g.idx];
     const remaining = st ? Math.max(0, Math.ceil(g.leftMs / 1000)) + g.steps.slice(g.idx + 1).reduce((a, x) => a + x.sec, 0) : 0;
     const next = g.steps.slice(g.idx + 1).find(x => x.set);
-    m.innerHTML = '<div class="inner"><div class="between"><h2>🏃 Sesión guiada</h2><button class="x" id="cgClose" aria-label="Volver al entrenamiento">✕</button></div>' +
+    m.innerHTML = '<div class="inner"><div class="between"><h2>🏃 Sesión guiada</h2><div class="row" style="gap:6px"><button class="btn sm ghost" id="cgVoice">' + (S.settings.voice ? '🔊 Voz ON' : '🔇 Voz OFF') + '</button><button class="x" id="cgClose" aria-label="Volver al entrenamiento">✕</button></div></div>' +
       '<div class="small muted" style="margin:8px 0 18px">' + esc(t.name) + ' · quedan ' + fmtT(remaining) + '</div>' +
       '<div class="bar"><i style="width:' + Math.round((g.steps.length ? g.idx / g.steps.length : 1) * 100) + '%;background:var(--acc)"></i></div>' +
       (st ? '<div class="card" style="text-align:center;margin-top:18px"><div class="small muted">' + esc(st.phase) + (st.group ? ' · ' + esc(st.group) : '') + '</div>' +
@@ -1908,6 +1914,7 @@ function cxOpenGuide() {
         : '<div class="card" style="text-align:center;margin-top:24px"><h2>✅ Sesión completada</h2><p>' + (g.skipped ? 'Terminaste la guía; algunos pasos se saltaron.' : 'Completaste todas las partes de tu rutina.') + '</p><button class="btn primary block" id="cgFinish">Terminar y guardar</button></div>') +
       '<button class="btn ghost block" id="cgManual" style="margin-top:10px">Volver al entrenamiento manual</button></div>';
     $('#cgClose', m).onclick = close;
+    if ($('#cgVoice', m)) $('#cgVoice', m).onclick = () => { S.settings.voice = !S.settings.voice; save(); renderGuide(); if (S.settings.voice) speak('Coach de voz activado'); };
     $('#cgManual', m).onclick = close;
     if ($('#cgPause', m)) $('#cgPause', m).onclick = () => { tick(false); g.running = !g.running; g.last = Date.now(); renderGuide(); };
     if ($('#cgSkip', m)) $('#cgSkip', m).onclick = () => { finishStep(true); g.last = Date.now(); renderGuide(); };
