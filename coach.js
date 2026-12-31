@@ -21,7 +21,7 @@
 
 /* ---------- opciones ---------- */
 const CX_FOCUS = QR_FOCUS.concat([['caminar', '🚶 Caminar'], ['airelibre', '🌳 Cardio / aire libre']]);
-const CX_EQUIP = [['nada', '🤸 Nada / peso corporal'], ['costal', '🥊 Costal'], ['guantes', '🧤 Guantes'], ['cuerda', '🪢 Cuerda'], ['mancuernas', 'Mancuernas'], ['barra', 'Barra'], ['banda', 'Banda'], ['banca', 'Banca'], ['dominadas', 'Barra de dominadas'], ['bici', '🚲 Bici'], ['alberca', '🏊 Alberca']];
+const CX_EQUIP = [['nada', '🤸 Nada / peso corporal'], ['costal', '🥊 Costal'], ['guantes', '🧤 Guantes'], ['cuerda', '🪢 Cuerda'], ['mancuernas', 'Mancuernas'], ['barra', 'Barra'], ['banda', 'Banda'], ['banca', 'Banca'], ['dominadas', 'Barra de dominadas'], ['bici', '🚲 Bici'], ['alberca', '🏊 Alberca'], ['disco', 'Disco'], ['kettlebell', 'Kettlebell'], ['maquina', 'Máquinas'], ['polea', 'Poleas'], ['trx', 'TRX'], ['balon', 'Balón medicinal'], ['step', 'Step'], ['rodillo', 'Rodillo de abdomen'], ['foam', 'Foam roller'], ['manoplas', 'Manoplas'], ['caminadora', 'Caminadora'], ['eliptica', 'Elíptica'], ['remo', 'Remo'], ['escaladora', 'Escaladora'], ['gym', 'Gym']];
 const CX_GOALS = [['bajar', '🔥 Bajar grasa'], ['musculo', '💪 Músculo'], ['fuerza', '🏋️ Fuerza'], ['resistencia', '🫀 Resistencia'], ['box', '🥊 Box técnico'], ['movilidad', '🧘 Movilidad'], ['caminar', '🚶 Caminar']];
 const CX_LEVELS = [['principiante', 'Principiante'], ['intermedio', 'Intermedio'], ['avanzado', 'Avanzado']];
 const CX_INT = [['suave', 'Suave'], ['moderada', 'Moderada'], ['alta', 'Alta']];
@@ -50,12 +50,14 @@ function cxBaseRpe(cfg) {
 const CX_ADV = /Muscle-up|Pistol squat|Salto al cajón|L-sit|Flexiones explosivas|Jumping lunges|Sprints|Peso muerto convencional|Sentadilla frontal|Remo al mentón|Rueda abdominal|Gancho al hígado/;
 function cxLevelOk(e, cfg) {
   if (!e) return false;
+  if (e.xl && window.FitIALib && !FitIALib.levelOk(e, cfg)) return false;
   if (cxSafe() && /Escalada|Esquí|Snowboard|Lucha|Rugby|Hockey/.test(e.n) && cxBeginner(cfg)) return false;
   if ((cxSafe() || cxBeginner(cfg)) && CX_ADV.test(e.n)) return false;
   if (cxSafe() && /Barra y banco/.test(e.e) && cxBeginner(cfg)) return false;
   return true;
 }
 function cxEquipOk(e, cfg) {
+  if (window.FitIALib) return FitIALib.equipOk(e, cfg);
   const eq = e.e, sel = cfg.equip || [];
   if (eq === 'Peso corporal' || eq === 'Sin equipo') return true;
   if (eq === 'Banda') return sel.includes('banda');
@@ -442,6 +444,20 @@ function cxStrengthEx(name, pattern, cfg, focus) {
   if (/Dominadas|Fondos/.test(name) && cxBeginner(cfg)) reps = '4-6';
   return { ...base, type: 'reps', reps, notes: body ? 'Movimiento controlado; detente si pierdes la técnica.' : 'Usa un peso cómodo y deja 2 o 3 repeticiones en reserva.' };
 }
+// Mezcla ejercicios de la biblioteca ampliada (mismo patrón) con los candidatos clásicos.
+function cxLibFor(p, cfg, limit) {
+  const L = window.FitIALib; if (!L || !L.loaded) return [];
+  const base = p.replace(/\d$/, '');
+  return L.pick(cfg, e => (e.p === p || e.p === base) && ['fuerza', 'calistenia'].includes(e.t) && cxUsable(e, cfg), limit || 30).map(e => e.n);
+}
+function cxMixLib(cands, p, cfg) {
+  const extra = cxLibFor(p, cfg, 30);
+  if (!extra.length) return cands;
+  const out = [];
+  const a = cands.slice(), b = extra.slice();
+  while (a.length || b.length) { if (b.length) out.push(b.shift()); if (b.length) out.push(b.shift()); if (a.length) out.push(a.shift()); }
+  return [...new Set(out)];
+}
 function cxStrengthBlock(focuses, cfg, used) {
   const list = [];
   const pats = [];
@@ -450,7 +466,7 @@ function cxStrengthBlock(focuses, cfg, used) {
   const maxEx = cfg.minutes <= 15 ? 3 : cfg.minutes <= 30 ? 5 : cfg.minutes <= 45 ? 6 : 7;
   for (let i = 0; list.length < maxEx && i < order.length * 2; i++) {
     const p = order[i % order.length];
-    const cands = CX_CANDS[p] || [];
+    const cands = cxMixLib(CX_CANDS[p] || [], p, cfg);
     const e = cxFirst(qrShuffle(cands.slice(0, 3)).concat(cands.slice(3)), cfg, used);
     if (!e) continue;
     used.add(e.n);
@@ -698,6 +714,10 @@ function cxCardioNames(cfg) {
   if ((cfg.equip || []).includes('bici')) p.push('Bicicleta al aire libre', 'Ciclismo recreativo');
   if (f.includes('deportes')) p = p.concat(CX_SPORT_PREF);
   p = p.concat(['Caminata rápida', 'Marcha nórdica', 'Baile', 'Caminar', 'Caminar con pendiente']);
+  // Máquinas y cardio de la biblioteca ampliada, solo si tienes ese material.
+  if (window.FitIALib && FitIALib.loaded && (cfg.equip || []).some(k => ['caminadora', 'bici', 'eliptica', 'remo', 'escaladora', 'cuerda'].includes(k))) {
+    p = FitIALib.list.filter(e => e.t === 'cardio' && e.eq.length && e.eq.every(k => (cfg.equip || []).includes(k)) && !/sprint|doble|intenso|intervalos/i.test(e.n)).map(e => e.n).concat(p);
+  }
   return [...new Set(p)].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); });
 }
 function cxEndItem(cfg, type, seconds, block = 'principal', index = 0) {
@@ -760,9 +780,11 @@ function cxSegmentFor(e, segments) {
 }
 function cxCandidates(cfg, type) {
   const ok = (names) => [...new Set(names)].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); }).map(name => ({ name }));
-  if (type === 'box') return ok(['Sombra de boxeo', 'Costal por rounds', 'Footwork de boxeo', 'Esquivas y slips', 'Sombra con desplazamientos', 'Jab-recto (1-2)', 'Defensa con bloqueos', 'Uppercut', 'Saltar la cuerda', 'Golpes al aire con mancuernas ligeras']);
-  if (type === 'hiit') return ok(['Jumping jacks', 'Rodillas arriba', 'Talones al glúteo', 'Escaladores', 'Mountain climbers', 'Saltos de tijera laterales', 'Skipping', 'Sentadilla libre', 'Plancha', 'Dead bug']);
-  if (type === 'movilidad') return ['Gato-vaca', 'Rotación de tronco', 'Balanceo de piernas', 'Estiramiento de cadera (zancada baja)', 'Postura del niño', 'Cobra', 'Rotación de columna acostado', 'Estiramiento de isquiotibiales', 'Estiramiento de pecho en puerta', 'Estiramiento de glúteo (figura 4)', 'Bird dog', 'Respiración y relajación'].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); }).map(name => ({ name }));
+  const L = window.FitIALib;
+  const libT = (types, limit) => (L && L.loaded) ? L.pick(cfg, e => types.includes(e.t) && cxUsable(e, cfg), limit).map(e => e.n) : [];
+  if (type === 'box') { const base = ok(['Sombra de boxeo', 'Costal por rounds', 'Footwork de boxeo', 'Esquivas y slips', 'Sombra con desplazamientos', 'Jab-recto (1-2)', 'Defensa con bloqueos', 'Uppercut', 'Saltar la cuerda', 'Golpes al aire con mancuernas ligeras']); libT(['box'], 30).forEach(n => { if (!base.some(x => x.name === n)) base.push({ name: n }); }); return base; }
+  if (type === 'hiit') { const base = ok(['Jumping jacks', 'Rodillas arriba', 'Talones al glúteo', 'Escaladores', 'Mountain climbers', 'Saltos de tijera laterales', 'Skipping', 'Sentadilla libre', 'Plancha', 'Dead bug']); libT(['hiit'], 30).forEach(n => { if (!base.some(x => x.name === n)) base.push({ name: n }); }); return base; }
+  if (type === 'movilidad') { const base = ['Gato-vaca', 'Rotación de tronco', 'Balanceo de piernas', 'Estiramiento de cadera (zancada baja)', 'Postura del niño', 'Cobra', 'Rotación de columna acostado', 'Estiramiento de isquiotibiales', 'Estiramiento de pecho en puerta', 'Estiramiento de glúteo (figura 4)', 'Bird dog', 'Respiración y relajación'].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); }).map(name => ({ name })); libT(['movilidad', 'estiramiento'], 20).forEach(n => { if (!base.some(x => x.name === n)) base.push({ name: n }); }); return base; }
   const fs = (cfg.focus || []).filter(f => CX_STRENGTH_F.includes(f));
   const pats = [];
   (fs.length ? fs : ['full']).forEach(f => (CX_PATTERNS[f] || CX_PATTERNS.full).forEach(p => { if (!pats.includes(p)) pats.push(p); }));
@@ -774,7 +796,13 @@ function cxCandidates(cfg, type) {
   };
   const primary = collect(pats);
   // Si hay lesiones o un enfoque limitado, completa con otros ejercicios seguros.
-  return primary.concat(collect(CX_PATTERNS.full).filter(x => !primary.some(y => y.name === x.name)));
+  const out = primary.concat(collect(CX_PATTERNS.full).filter(x => !primary.some(y => y.name === x.name)));
+  if (L && L.loaded) {
+    const pats = [];
+    ((cfg.focus || []).filter(f => CX_STRENGTH_F.includes(f)).length ? cfg.focus.filter(f => CX_STRENGTH_F.includes(f)) : ['full']).forEach(f => (CX_PATTERNS[f] || CX_PATTERNS.full).forEach(p => { if (!pats.includes(p)) pats.push(p); }));
+    pats.forEach(p => cxLibFor(p, cfg, 8).forEach(n => { if (!out.some(x => x.name === n)) out.push({ name: n, p }); }));
+  }
+  return out;
 }
 function cxMakeExercise(cfg, type, remaining, all, block = 'principal') {
   if (remaining < 75) return null;
@@ -806,7 +834,9 @@ function cxMakeExercise(cfg, type, remaining, all, block = 'principal') {
   const counts = new Map();
   list.forEach(e => counts.set(e.name, (counts.get(e.name) || 0) + 1));
   let choice = candidates[0], best = Infinity;
-  candidates.forEach(c => { const n = counts.get(c.name) || 0; if (n < best) { best = n; choice = c; } });
+  // Entre los menos usados, se alterna con ejercicios de la biblioteca ampliada.
+  const order = (window.FitIALib && FitIALib.loaded) ? qrShuffle(candidates) : candidates;
+  order.forEach(c => { const n = counts.get(c.name) || 0; if (n < best) { best = n; choice = c; } });
   let e;
   if (type === 'box') {
     const round = cxRoundLen(cfg), rest = cxGentle(cfg) ? 60 : 45;
@@ -1128,13 +1158,14 @@ function cxNormCfg(c) {
 /* ---------- IA: mismas opciones y mismo formato ---------- */
 async function cxGenerate(cfg, opts = {}) {
   cfg = cxNormCfg(cfg);
+  if (window.FitIALib && !FitIALib.loaded) { try { await FitIALib.load(); } catch (_) {} }
   if (!getKey() || !isOnline()) {
     const r = cxLocal(cfg, opts);
     r.fallback = isOnline() ? 'Sin clave de IA: se creó con el generador sin conexión.' : 'Sin conexión: se creó con el generador sin conexión.';
     return r;
   }
   try {
-    const allowed = EXERCISES.filter(e => cxUsable(e, cfg) || e.m === 'Movilidad').map(e => e.n + ' | ' + e.m + ' | ' + e.e);
+    const allowed = cxAllowedForAI(cfg);
     const system = SAFETY_SYS + ' Eres entrenador. Crea UNA sesión en español de México con esta estructura: calentamiento, bloque principal, finalizador opcional y vuelta a la calma con estiramientos. Usa solo nombres exactos de la lista permitida. Respeta equipo, lesiones, nivel e intensidad. La duración real debe ser exactamente los minutos indicados (máximo ±10%). Calcula cada ejercicio así: trabajo por serie = promedio de repeticiones × 3.5 segundos, o los segundos indicados; suma descanso entre series; suma 40 segundos de transición por ejercicio principal o finalizador y 30 segundos por ejercicio de calentamiento o vuelta a la calma. Box: cada round más los descansos entre rounds. Caminata y cardio: duración completa. Llena las sesiones largas con más ejercicios, circuitos y bloques de caminata o cardio, sin superar los límites de seguridad. Una sesión de 90 minutos para bajar grasa puede ser: 10 min de calentamiento, 45 min de fuerza o box, 25 min de caminata o cardio y 10 min de vuelta a la calma. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7, descansos suficientes, nada extremo. ' +
       'Responde SOLO JSON: {"nombre":"...","calentamiento":[{"nombre":"...","segundos":60}],"ejercicios":[{"nombre":"...","tipo":"reps|time|rounds","series":3,"reps":"10-12","segundos":0,"descanso":60,"rpe":6,"tempo":"2-0-2","notas":"...","combos":["1-2"]}],"finalizador":[{"nombre":"...","tipo":"time","series":2,"segundos":60,"descanso":30}],"vueltaALaCalma":[{"nombre":"...","segundos":30}]}';
     const user = JSON.stringify({
@@ -1160,12 +1191,25 @@ async function cxGenerate(cfg, opts = {}) {
     return r;
   }
 }
+// Lista permitida para la IA: biblioteca original + muestra variada de la ampliada que cumple material, nivel y lesiones.
+function cxAllowedForAI(cfg) {
+  const base = EXERCISES.filter(e => !e.xl && (cxUsable(e, cfg) || e.m === 'Movilidad')).map(e => e.n + ' | ' + e.m + ' | ' + e.e);
+  const L = window.FitIALib;
+  if (!L || !L.loaded) return base;
+  const ok = L.list.filter(e => cxUsable(e, cfg) || ((e.m === 'Movilidad') && cxInjuryOk(e, cfg)));
+  const groups = new Map();
+  ok.forEach(e => { const k = e.p + '|' + (e.eq.join('+') || 'pc'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
+  const lists = [...groups.values()].map(g => g.filter(e => (e.n.match(/,/g) || []).length <= 1).concat(g.filter(e => (e.n.match(/,/g) || []).length > 1)));
+  const out = [];
+  for (let j = 0; out.length < 320 && lists.some(l => l[j]); j++) lists.forEach(l => { if (l[j] && out.length < 320) out.push(l[j]); });
+  return base.concat(out.map(e => e.n + ' | ' + e.m + ' | ' + e.e));
+}
 function cxFromAI(data, cfg) {
   const base = cxLocal(cfg);
   const safe = cxSafe();
   const conv = (x, block) => {
     if (!x || typeof x !== 'object') return null;
-    const e = exByName(String(x.nombre || '').trim());
+    const e = window.FitIALib ? FitIALib.resolve(x.nombre) : exByName(String(x.nombre || '').trim());
     if (!e) return null;
     if (e.m !== 'Movilidad' && !cxUsable(e, cfg)) return null;
     if (e.m === 'Movilidad' && !cxInjuryOk(e, cfg)) return null;
@@ -1187,7 +1231,7 @@ function cxFromAI(data, cfg) {
   };
   const phase = (arr, fallback) => {
     if (!Array.isArray(arr)) return fallback;
-    const out = arr.map(x => { const e = exByName(String((x && x.nombre) || '').trim()); if (!e || !cxInjuryOk(e, cfg)) return null; return cxItem(e.n, { time: clamp(Math.round(num(x.segundos, 40)) || 40, 15, 900) }); }).filter(Boolean);
+    const out = arr.map(x => { const e = window.FitIALib ? FitIALib.resolve((x && x.nombre) || '') : exByName(String((x && x.nombre) || '').trim()); if (!e || !cxInjuryOk(e, cfg)) return null; return cxItem(e.n, { time: clamp(Math.round(num(x.segundos, 40)) || 40, 15, 900) }); }).filter(Boolean);
     return out.length ? out : fallback;
   };
   const main = (Array.isArray(data.ejercicios) ? data.ejercicios : []).slice(0, 40).map(x => conv(x, 'principal')).filter(Boolean);
@@ -1219,6 +1263,10 @@ function cxSwapOptions(r, block, i) {
   else if (lib && lib.grp) pool = EXERCISES.filter(e => e.grp && (old.focus === 'caminar' ? /camin|senderismo|marcha/i.test(e.n) || e.grp === 'aire' : true));
   else if (old.pattern) { const p = old.pattern; pool = (CX_CANDS[p] || []).map(n => exByName(n)).filter(Boolean).concat(EXERCISES.filter(e => lib && e.m === lib.m)); }
   else pool = EXERCISES.filter(e => lib && e.m === lib.m && e.m !== 'Movilidad');
+  if (window.FitIALib && FitIALib.loaded && lib) {
+    const extra = FitIALib.list.filter(e => lib.xl ? (e.p === lib.p || e.m === lib.m) : (e.m === lib.m || (lib.m === 'Boxeo' && e.t === 'box')));
+    pool = pool.concat(extra);
+  }
   const seen = new Set();
   pool = pool.filter(e => e && !seen.has(e.n) && seen.add(e.n) && !inUse.has(e.n) && cxUsable(e, cfg));
   pool.sort((a, b) => ((lib && b.m === lib.m) - (lib && a.m === lib.m)) || ((lib && b.e === lib.e) - (lib && a.e === lib.e)));
@@ -1355,6 +1403,7 @@ function cxWalkMinutesForWeek(cfg, weeks, w) {
 }
 async function cxBuildPlan(cfg, useAI) {
   cfg = cxNormCfg(cfg);
+  if (window.FitIALib && !FitIALib.loaded) { try { await FitIALib.load(); } catch (_) {} }
   const weeks = cfg.weeks;
   const templates = cxDayTemplates(cfg);
   const today = dkey();
@@ -1423,6 +1472,8 @@ function cxChips(arr, attr, isOn, multi) {
 function cxCfgFromPrefs() {
   const p = S.quickPrefs || {};
   const c = S.coachPrefs || {};
+  const saved = window.FitIALib ? FitIALib.savedEquip() : null;
+  if (saved && !Array.isArray(c.equip) && !Array.isArray(p.equip)) return cxNormCfg({ ...p, ...c, equip: saved });
   return cxNormCfg({ ...p, ...c, focus: Array.isArray(c.focus) ? c.focus : p.focus, equip: Array.isArray(c.equip) ? c.equip : p.equip, minutes: c.minutes || p.minutes });
 }
 function cxSavePrefs(cfg) {
@@ -1447,7 +1498,8 @@ function cxConfigHtml(cfg) {
   }
   h += '<h3 style="margin-top:18px">3. Tu objetivo</h3>' + cxChips(CX_GOALS, 'goal', k => cfg.goal === k);
   h += '<h3 style="margin-top:18px">4. Tu nivel</h3>' + cxChips(CX_LEVELS, 'level', k => cfg.level === k);
-  h += '<h3 style="margin-top:18px">5. Equipo disponible</h3><p class="small muted" style="margin:4px 0 0">El peso corporal siempre está disponible.</p>' + cxChips(CX_EQUIP, 'eq', k => cfg.equip.includes(k), true);
+  if (window.FitIALib) h += FitIALib.equipSectionHtml(cfg);
+  else h += '<h3 style="margin-top:18px">5. Equipo disponible</h3><p class="small muted" style="margin:4px 0 0">El peso corporal siempre está disponible.</p>' + cxChips(CX_EQUIP, 'eq', k => cfg.equip.includes(k), true);
   h += '<h3 style="margin-top:18px">6. Intensidad</h3>' + cxChips(CX_INT, 'int', k => cfg.intensity === k) + (cxSafe() && cfg.intensity === 'alta' ? '<p class="small muted">Por tu edad la intensidad se mantiene moderada (RPE máximo 7).</p>' : '');
   h += '<h3 style="margin-top:18px">7. Lesiones o zonas a evitar <span class="small muted">(opcional)</span></h3>' + cxChips(CX_INJ, 'inj', k => cfg.injuries.includes(k), true);
   h += '<h3 style="margin-top:18px">8. Días de entreno por semana</h3><p class="small muted" style="margin:4px 0 0">' + (cfg.mode === 'plan' ? 'El plan se acomoda en estos días.' : 'Se usa para tus planes de semanas.') + '</p>' +
@@ -1609,8 +1661,10 @@ function cxSheet(opts = {}) {
       syncCustom(); const k = b.dataset.eq;
       if (k === 'nada') cfg.equip = [];
       else cfg.equip = cfg.equip.includes(k) ? cfg.equip.filter(x => x !== k) : [...cfg.equip.filter(x => x !== 'nada'), k];
+      if (window.FitIALib) FitIALib.onEquipChange(cfg);
       config();
     });
+    if (window.FitIALib) FitIALib.bindEquip(body, cfg, () => { syncCustom(); config(); });
     $$('[data-wd]', body).forEach(b => b.onclick = () => {
       syncCustom(); const k = +b.dataset.wd;
       if (cfg.weekdays.includes(k)) { if (cfg.weekdays.length > 1) cfg.weekdays = cfg.weekdays.filter(x => x !== k); }
@@ -2073,7 +2127,7 @@ document.addEventListener('click', async (ev) => {
 });
 
 Object.assign(window, { cxExSec, cxTrainWork, cxTrainRest, cxStartPause });
-window.FitIACoach = Object.assign(window.FitIACoach || {}, { cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds, cxFromAI, cxFitSession, cxGuideSteps, cxOpenGuide });
+window.FitIACoach = Object.assign(window.FitIACoach || {}, { last: () => CX_LAST,  cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds, cxFromAI, cxFitSession, cxGuideSteps, cxOpenGuide });
 
 const _cxRoutineMinutes = routineMinutes;
 routineMinutes = function (r) { if (r && r.cx) { cxRefresh(r); return r.estMin; } return _cxRoutineMinutes(r); };

@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.9.4';
+const APP_VERSION = '1.9.5';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -319,6 +319,7 @@ function render() {
   const fn = { hoy: viewHoy, comida: viewComida, rutinas: viewRutinas, ia: viewIA, progreso: viewProgreso }[TAB] || viewHoy;
   view().innerHTML = '<div class="screen">' + fn() + '</div>';
   if (!S.onboarded) showOnboarding(); else $('#onb')?.remove();
+  const xlTab = document.getElementById('xlLibTab'); if (xlTab && window.FitIALib) FitIALib.bindLibView(xlTab);
 }
 function applyTheme() {
   const t = S.settings.theme === 'light' ? 'light' : 'dark';
@@ -1683,7 +1684,7 @@ function viewRutinas() {
       h += '<div class="card"><div class="between"><div class="row"><span style="font-size:28px">' + t.e + '</span><div><h3>' + esc(t.name) + '</h3><div class="small muted">' + esc(t.desc) + '</div></div></div></div><details style="margin-top:8px"><summary class="small">Ver días</summary>' + t.days.map(d => '<div class="small" style="margin:6px 0"><b>' + esc(d.name) + '</b><div class="muted">' + d.ex.map(e => esc(e.name) + ' ' + esc(planText(e))).join(' · ') + '</div></div>').join('') + '</details><button class="btn block" data-act="template-add" data-i="' + i + '" style="margin-top:10px">＋ Agregar a mis rutinas</button></div>';
     });
   } else if (R_TAB === 'biblio') {
-    h += libraryHtml();
+    h += window.FitIALib ? '<div id="xlLibTab">' + FitIALib.libViewHtml() + '</div>' : libraryHtml();
   } else {
     h += historyHtml();
   }
