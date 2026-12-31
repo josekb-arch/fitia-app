@@ -177,10 +177,11 @@ function openMenuPhotoAI(meal = defaultMeal()) {
   const sh = openSheet('🍽️ Foto del menú de restaurante',
     '<div class="card tight" style="margin-bottom:10px"><div class="small muted">Te quedan hoy aprox.</div><b>' + remK + ' kcal · ' + remP + ' g proteína · ' + remF + ' g grasa</b></div>' +
     aiNotice() +
-    '<label class="btn primary block" style="margin-top:8px">📸 Tomar o elegir foto del menú<input type="file" accept="image/*" capture="environment" id="menuFile" hidden></label>' +
+    '<div class="grid2" style="margin-top:8px"><label class="btn primary">📷 Tomar foto<input type="file" accept="image/*" capture="environment" id="menuFile" hidden></label><label class="btn">🖼️ Fototeca<input type="file" accept="image/*" id="menuFile2" hidden></label></div>' +
     '<div id="menuPrev" style="margin-top:10px"></div>' +
     '<div id="menuRes" style="margin-top:10px"></div>'
   );
+  $('#menuFile2', sh.el).onchange = (ev) => $('#menuFile', sh.el).onchange(ev);
   $('#menuFile', sh.el).onchange = async (ev) => {
     const file = ev.target.files && ev.target.files[0];
     if (!file) return;
@@ -221,7 +222,7 @@ function openLabelScanner(prefillBarcode = '') {
   const sh = openSheet('🏷️ Etiqueta nutrimental',
     '<p class="small muted">Toma foto a la tabla nutrimental para llenar los datos automáticamente con IA, o llénalo manual si no tienes IA activa.</p>' +
     aiNotice() +
-    '<label class="btn primary block" style="margin:8px 0">📸 Foto de la etiqueta nutrimental<input type="file" accept="image/*" capture="environment" id="lblFile" hidden></label>' +
+    '<div class="grid2" style="margin:8px 0"><label class="btn primary">📷 Tomar foto de la etiqueta<input type="file" accept="image/*" capture="environment" id="lblFile" hidden></label><label class="btn">🖼️ Fototeca<input type="file" accept="image/*" id="lblFile2" hidden></label></div>' +
     '<div id="lblStatus" class="small muted" style="margin-bottom:8px"></div>' +
     '<div class="card tight">' +
       '<label class="f">Nombre del producto</label><input class="inp" id="lbName" placeholder="Ej: Barra de proteína X">' +
@@ -241,6 +242,7 @@ function openLabelScanner(prefillBarcode = '') {
     '</div>'
   );
 
+  $('#lblFile2', sh.el).onchange = (ev) => $('#lblFile', sh.el).onchange(ev);
   $('#lblFile', sh.el).onchange = async (ev) => {
     const file = ev.target.files && ev.target.files[0];
     if (!file) return;

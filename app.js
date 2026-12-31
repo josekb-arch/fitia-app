@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.9.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -932,7 +932,7 @@ function barcodeSheet(meal) {
   };
   const sh = openSheet('Código de barras', '<div id="scanbox"><div class="scan-view" id="scanview" hidden><video class="scan" id="scanvid" playsinline webkit-playsinline autoplay muted></video><div class="scan-frame" aria-hidden="true"></div><span class="scan-hint">Coloca el código de barras dentro del marco</span><button class="btn scan-torch" id="scantorch" aria-pressed="false" hidden>🔦 Linterna</button></div><div class="row scan-actions"><button class="btn primary block" id="scanstart">📷 Escanear con la cámara</button><button class="btn block" id="scanstop" hidden>Detener cámara</button></div></div>' +
     '<div id="scanmsg" role="status" aria-live="polite"></div>' +
-    '<div class="grid2" style="margin-top:10px"><label class="btn scan-file">📷 Escanear desde foto<input type="file" accept="image/*" capture="environment" id="bphoto" hidden></label><button class="btn scan-file" id="bmanual">⌨️ Escribir número</button></div>' +
+    '<div class="grid2" style="margin-top:10px"><label class="btn scan-file">📷 Escanear desde foto<input type="file" accept="image/*" capture="environment" id="bphoto" hidden></label><label class="btn scan-file">🖼️ Desde fototeca<input type="file" accept="image/*" id="bphoto2" hidden></label></div><button class="btn scan-file block" id="bmanual" style="margin-top:8px">⌨️ Escribir número</button>' +
     '<label class="btn block scan-file" style="margin-top:8px">🖼️ Elegir imagen de la galería<input type="file" accept="image/*" id="bgallery" hidden></label>' +
     '<div id="bmanualbox"><label class="f">Escribir número</label><div class="row"><input class="inp" id="bcode" inputmode="numeric" autocomplete="off" aria-label="Escribir número del código de barras" placeholder="Ej. 7501055300075"><button class="btn primary" id="bgo">Buscar</button></div></div>' +
     '<p class="small muted">Primero buscamos entre los productos guardados en la app, incluso sin internet. Si no aparece, consultamos Open Food Facts y USDA.</p><div id="bres"></div>',
@@ -1061,6 +1061,7 @@ function barcodeSheet(meal) {
     }
   };
   $('#bphoto', sh.el).onchange = onPhoto;
+  $('#bphoto2', sh.el).onchange = onPhoto;
   $('#bgallery', sh.el).onchange = onPhoto;
 
   $('#scanstop', sh.el).onclick = () => { stopScan(owner); status(''); };
