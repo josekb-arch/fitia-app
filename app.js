@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.9.2';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -604,7 +604,7 @@ const getKey = () => getProvider() === 'openai' ? getOpenAIKey() : getGeminiKey(
 function aiFail(code, status, message) { const err = new Error(message || code); err.code = code; if (status) err.status = status; return err; }
 
 async function openaiChat(messages, opts, key) {
-  const body = { model: AI_MODEL, messages, temperature: opts.temperature ?? 0.4 };
+  const body = { model: 'gpt-4o-mini', messages, temperature: opts.temperature ?? 0.4 };
   if (opts.json) body.response_format = { type: 'json_object' };
   let res;
   try {
