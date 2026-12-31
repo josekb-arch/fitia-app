@@ -38,6 +38,23 @@ XL.load = function () {
         XL.byNorm.set(k, e);
         if (row[11]) { XL.aliases.set(row[11], e); }
       }));
+      const treadmill = XL.byNorm.get(nn('Caminata en caminadora'));
+      if (treadmill) {
+        [
+          ['Marcha constante en caminadora', 'Camina erguido y mueve los brazos de forma natural.', 3.5],
+          ['Marcha de pasos cortos en caminadora', 'Usa pasos cortos y una cadencia cómoda.', 3.5],
+          ['Marcha cadenciada en caminadora', 'Camina marcando un ritmo regular con los pies.', 3.8],
+          ['Caminata progresiva en caminadora', 'Aumenta la velocidad gradualmente sin dejar de poder hablar.', 4.0],
+          ['Caminata en descenso de ritmo en caminadora', 'Reduce poco a poco la velocidad durante el bloque.', 3.0],
+          ['Caminata de recuperación en caminadora', 'Camina despacio y respira con calma.', 2.8],
+          ['Caminata con balanceo libre de brazos en caminadora', 'Camina sin sujetarte y balancea los brazos; usa el botón de parada si lo necesitas.', 3.5],
+          ['Caminata con respiración rítmica en caminadora', 'Coordina cada inspiración y espiración con varios pasos.', 3.3]
+        ].forEach(([n, cue, met]) => {
+          if (have.has(nn(n))) return;
+          const e = { ...treadmill, n, base:n, en:'', s:[cue, 'Mira al frente y camina en el centro de la banda.'], met };
+          EXERCISES.push(e); XL.list.push(e); XL.byNorm.set(nn(n), e); have.add(nn(n));
+        });
+      }
       XL.loaded = true;
       XL.count = XL.list.length;
       try { window.dispatchEvent(new CustomEvent('fitia-lib-loaded')); } catch (_) {}
@@ -95,8 +112,14 @@ function reqOf(e) {
 XL.reqOf = reqOf;
 
 // ¿Se puede hacer el ejercicio con los materiales elegidos?
+const XL_IMPLIED = {
+  'Crunch en polea':'polea',
+  'Elevación de rodillas colgado':'dominadas',
+  'Fondos en paralelas':'dominadas'
+};
 XL.equipOk = function (e, cfg) {
   if (!e) return false;
+  if (XL_IMPLIED[e.n] && !selectedSet(cfg).has(XL_IMPLIED[e.n])) return false;
   const req = reqOf(e);
   const selArr = (cfg && cfg.equip) || [];
   if (!e.xl) {
