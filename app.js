@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.4.4';
+const APP_VERSION = '1.4.5';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1803,32 +1803,38 @@ function openRestTimer(keep) {
 }
 /* rounds de box */
 function openBoxTimer(keep, combos) {
-  if (!keep) { stopTick(); T.mode = 'box'; T.running = false; T.rounds = T.cfg.rounds; T.round = 0; T.phase = 'LISTO'; T.left = T.cfg.work; if (combos !== undefined) T.combos = combos; }
+  if (!keep) { T.sequence = null; stopTick(); T.mode = 'box'; T.running = false; T.rounds = T.cfg.rounds; T.round = 0; T.phase = 'LISTO'; T.left = T.cfg.work; if (combos !== undefined) T.combos = combos; }
   const old = $('#timerScreen'); if (old) old.remove();
   const m = document.createElement('div'); m.className = 'fullscreen'; m.id = 'timerScreen';
   m.innerHTML = '<div class="inner"><div class="between"><h2>🥊 Rounds de box</h2><button class="x" id="tclose">✕</button></div>' +
     '<div style="margin-top:26px"><div class="phase" id="tPhase">' + T.phase + '</div><div class="bigtime" id="tDisplay">' + fmtT(T.left) + '</div><div class="combo" id="tCombo"></div></div>' +
     '<div class="row" style="margin-top:10px"><button class="btn primary block" id="tToggle">▶️ Iniciar</button><button class="btn" id="tReset">↺</button></div>' +
-    '<div class="card" style="margin-top:18px"><div class="grid2"><div><label class="f">Rounds</label><input class="inp" type="number" id="cRounds" value="' + T.cfg.rounds + '" min="1" max="20"></div><div><label class="f">Preparación (s)</label><input class="inp" type="number" id="cPrep" value="' + T.cfg.prep + '"></div><div><label class="f">Round (s)</label><input class="inp" type="number" id="cWork" value="' + T.cfg.work + '"></div><div><label class="f">Descanso (s)</label><input class="inp" type="number" id="cRest" value="' + T.cfg.rest + '"></div></div>' +
+    '<div class="card" style="margin-top:18px"><div class="grid2"><div><label class="f">Rounds</label><input class="inp" type="number" id="cRounds" value="' + T.cfg.rounds + '" min="1" max="100"></div><div><label class="f">Preparación (s)</label><input class="inp" type="number" id="cPrep" value="' + T.cfg.prep + '"></div><div><label class="f">Round (s)</label><input class="inp" type="number" id="cWork" value="' + T.cfg.work + '"></div><div><label class="f">Descanso (s)</label><input class="inp" type="number" id="cRest" value="' + T.cfg.rest + '"></div></div>' +
     '<div class="between" style="margin-top:12px"><div><b>🥊 Combos por voz</b><div class="small muted">Canta combinaciones aleatorias durante el round</div></div><button class="switch ' + (T.combos ? 'on' : '') + '" id="cCombos"></button></div>' +
     '<label class="f">Nuevo combo cada (s)</label><input class="inp" type="number" id="cEvery" value="' + T.comboEvery + '"></div>' +
     '<button class="btn block" id="logBox" style="margin-top:4px">✅ Registrar sesión de box de hoy</button></div>';
   document.body.appendChild(m);
-  const readCfg = () => { T.cfg.rounds = clamp(num($('#cRounds', m).value, 6), 1, 30); T.cfg.prep = clamp(num($('#cPrep', m).value, 10), 0, 60); T.cfg.work = clamp(num($('#cWork', m).value, 180), 10, 900); T.cfg.rest = clamp(num($('#cRest', m).value, 60), 0, 600); T.comboEvery = clamp(num($('#cEvery', m).value, 20), 5, 120); };
+  const readCfg = () => { T.cfg.rounds = clamp(num($('#cRounds', m).value, 6), 1, 100); T.cfg.prep = clamp(num($('#cPrep', m).value, 10), 0, 60); T.cfg.work = clamp(num($('#cWork', m).value, 180), 10, 900); T.cfg.rest = clamp(num($('#cRest', m).value, 60), 0, 600); T.comboEvery = clamp(num($('#cEvery', m).value, 20), 5, 120); };
+  $$(['cRounds','cWork','cRest'].map(id => '#' + id).join(','), m).forEach(el => el.addEventListener('input', () => { T.sequence = null; }));
+  const roundSpec = (n) => {
+    if (T.sequence && T.sequence[n - 1]) return T.sequence[n - 1];
+    return { work: T.cfg.work, rest: T.cfg.rest };
+  };
   const advance = () => {
     beep(1000, 500); vibrate([300, 100, 300]);
-    if (T.phase === 'PREPÁRATE') { T.phase = 'ROUND'; T.round = 1; T.left = T.cfg.work; speak('Round 1'); if (T.combos) nextCombo(); startTick(advance); }
+    if (T.phase === 'PREPÁRATE') { T.phase = 'ROUND'; T.round = 1; T.left = roundSpec(1).work; speak('Round 1'); if (T.combos) nextCombo(); startTick(advance); }
     else if (T.phase === 'ROUND') {
       if (T.round >= T.cfg.rounds) { T.phase = '¡FIN!'; T.left = 0; speak('Terminaste, buen trabajo'); updateTimerUI(); pill(); return; }
-      if (T.cfg.rest > 0) { T.phase = 'DESCANSO'; T.left = T.cfg.rest; speak('Descanso'); startTick(advance); }
-      else { T.round++; T.phase = 'ROUND'; T.left = T.cfg.work; speak('Round ' + T.round); startTick(advance); }
-    } else if (T.phase === 'DESCANSO') { T.round++; T.phase = 'ROUND'; T.left = T.cfg.work; T.comboT = 0; speak('Round ' + T.round); if (T.combos) nextCombo(); startTick(advance); }
+      const rest = roundSpec(T.round).rest;
+      if (rest > 0) { T.phase = 'DESCANSO'; T.left = rest; speak('Descanso'); startTick(advance); }
+      else { T.round++; T.phase = 'ROUND'; T.left = roundSpec(T.round).work; speak('Round ' + T.round); startTick(advance); }
+    } else if (T.phase === 'DESCANSO') { T.round++; T.phase = 'ROUND'; T.left = roundSpec(T.round).work; T.comboT = 0; speak('Round ' + T.round); if (T.combos) nextCombo(); startTick(advance); }
     updateTimerUI();
   };
   $('#tclose', m).onclick = () => { m.remove(); pill(); };
   $('#tToggle', m).onclick = () => {
     if (T.running) { stopTick(); T.running = false; updateTimerUI(); pill(); return; }
-    if (T.phase === 'LISTO' || T.phase === '¡FIN!') { readCfg(); T.rounds = T.cfg.rounds; T.round = 0; if (T.cfg.prep > 0) { T.phase = 'PREPÁRATE'; T.left = T.cfg.prep; } else { T.phase = 'ROUND'; T.round = 1; T.left = T.cfg.work; } beep(880, 150); }
+    if (T.phase === 'LISTO' || T.phase === '¡FIN!') { readCfg(); T.rounds = T.cfg.rounds; T.round = 0; if (T.cfg.prep > 0) { T.phase = 'PREPÁRATE'; T.left = T.cfg.prep; } else { T.phase = 'ROUND'; T.round = 1; T.left = roundSpec(1).work; } beep(880, 150); }
     startTick(advance); updateTimerUI();
   };
   $('#tReset', m).onclick = () => { stopTick(); T.running = false; readCfg(); T.phase = 'LISTO'; T.round = 0; T.rounds = T.cfg.rounds; T.left = T.cfg.work; updateTimerUI(); pill(); };
@@ -1899,7 +1905,7 @@ function updateWorkUI() {
 function startWork(e, s) {
   if (WORK && (WORK.s !== s)) { toast('Termina o cancela primero la serie que está en curso'); $('#workPanel')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   if (WORK && WORK.s === s) return;
-  const total = Math.round(positive(s.time));
+  const total = Math.round(e.cxCoach && e.type === 'reps' ? cxTrainWork(e, s) : positive(s.time));
   if (!total) { toast('Indica el tiempo de esta serie'); return; }
   stopTick(); T.running = false; T.mode = 'train';
   beep(660, 100);
@@ -1924,12 +1930,15 @@ function endWork(natural) {
   const left = workRemaining();
   const elapsed = natural ? WORK.total : Math.max(1, WORK.total - left);
   stopWork();
-  s.time = elapsed; s.done = true;
+  if (!(ex.cxCoach && ex.type === 'reps')) s.time = elapsed;
+  s.done = true;
   beep(990, 400); vibrate([200, 100, 200]);
   if (TRAIN) {
     const pending = TRAIN.ex.some(x => x.sets.some(y => !y.done));
     const rest = s.rest === '' || s.rest == null ? ex.rest : positive(s.rest);
-    if (pending && rest > 0) startRestInTrain(rest);
+    const guided = TRAIN.cx && ex.cxCoach ? cxTrainRest(ex, s) : null;
+    if (guided) cxStartPause(guided);
+    else if (pending && rest > 0) startRestInTrain(rest);
     else speak('Serie terminada');
     if ($('#trainScreen')) drawTrain();
   }
@@ -1960,7 +1969,7 @@ function drawTrain() {
   m.innerHTML = '<div class="inner"><div class="between"><div><h2>' + esc(TRAIN.name) + '</h2><div class="small muted">' + doneSets + '/' + totalSets + ' series · ' + elapsed + ' min</div></div><button class="x" id="trclose" aria-label="Cerrar">✕</button></div>' +
     '<div class="bar" style="margin:10px 0 14px"><i style="width:' + (doneSets / totalSets * 100) + '%;background:var(--acc)"></i></div>' +
     '<div class="chips">' + TRAIN.ex.map((x, i) => '<button class="chip ' + (i === TRAIN.idx ? 'on' : '') + '" data-go="' + i + '">' + (x.sets.every(s => s.done) ? '✓ ' : '') + (i + 1) + '. ' + esc(x.name) + '</button>').join('') + '<button class="chip" data-add-train>＋ Ejercicio</button><button class="chip" data-describe-train>✍️ Describe tu entreno</button></div>' +
-    (TRAIN.idx === 0 && TRAIN.warmup ? '<details class="card tight"><summary>🔥 Calentamiento' + (TRAIN.warmupMin ? ' · ' + TRAIN.warmupMin + ' min' : '') + '</summary><div class="small muted" style="line-height:1.5">' + esc(TRAIN.warmup) + '</div>' + (TRAIN.warmupMin ? '<button class="btn sm" data-phase-timer="' + (TRAIN.warmupMin * 60) + '" style="margin-top:8px">⏱ Iniciar calentamiento</button>' : '') + '</details>' : '') +
+    (TRAIN.idx === 0 && TRAIN.warmup ? '<details class="card tight"' + (TRAIN.cx ? ' open' : '') + '><summary>🔥 Calentamiento' + (TRAIN.warmupMin ? ' · ' + TRAIN.warmupMin + ' min' : '') + '</summary><div class="small muted" style="line-height:1.5">' + esc(TRAIN.warmup) + '</div>' + (TRAIN.warmupMin ? '<button class="btn sm" data-phase-kind="warm" data-phase-timer="' + (TRAIN.cx && TRAIN.cx.warm && TRAIN.cx.warm.length ? TRAIN.cx.warm.reduce((a, x) => a + cxExSec(x), 0) : TRAIN.warmupMin * 60) + '" style="margin-top:8px">⏱ Iniciar calentamiento</button>' : '') + '</details>' : '') +
     workHtml +
     '<div class="card"><div class="between"><div class="row"><span style="font-size:30px">' + (info ? info.i : '🏋️') + '</span><div><h2 style="font-size:19px">' + esc(e.name) + '</h2><div class="small muted">' + (info ? info.m + ' · ' + info.e : 'Ejercicio personalizado') + (e.group ? ' · <span class="tag">' + esc(e.group) + '</span>' : '') + '</div></div></div>' + (info ? '<button class="icon-btn" data-act="ex-detail" data-n="' + esc(e.name) + '">ℹ️</button>' : '') + '</div>' +
     (pr ? '<div class="small muted" style="margin-top:6px">🏆 Récord: ' + esc(prText(pr)) + '</div>' : '') +
@@ -1971,15 +1980,23 @@ function drawTrain() {
       liveFields(e, s) + '</div>').join('') +
     '<label class="lf" style="margin-top:10px"><span>Notas del ejercicio</span><textarea class="inp log-note" id="trnotes" rows="2" placeholder="Opcional">' + esc(e.notes || '') + '</textarea></label>' +
     '<div class="row wrap-row" style="margin-top:10px"><button class="btn sm" id="addset">＋ ' + (e.type === 'rounds' ? 'Round' : 'Serie') + '</button><button class="btn sm ghost" id="trexremove">Quitar ejercicio</button></div></div>' +
-    (T.mode === 'train' && T.running ? '<div class="card" style="text-align:center;border-color:var(--blue)"><div class="phase" style="color:var(--blue)">DESCANSO</div><div class="bigtime" id="tDisplay" style="font-size:54px">' + fmtT(T.left) + '</div><div class="row" style="justify-content:center"><button class="btn sm" id="restSkip">Saltar</button><button class="btn sm" id="restPlus">+15 s</button></div></div>' : '') +
+    (T.mode === 'train' && T.running ? '<div class="card" style="text-align:center;border-color:var(--blue)"><div class="phase" style="color:var(--blue)">' + esc(TRAIN.cx && T.phase ? T.phase : 'DESCANSO') + '</div><div class="bigtime" id="tDisplay" style="font-size:54px">' + fmtT(T.left) + '</div><div class="row" style="justify-content:center"><button class="btn sm" id="restSkip">Saltar</button><button class="btn sm" id="restPlus">+15 s</button></div></div>' : '') +
     '<div class="row"><button class="btn" id="trprev" ' + (TRAIN.idx === 0 ? 'disabled' : '') + '>‹ Anterior</button>' + (TRAIN.idx < TRAIN.ex.length - 1 ? '<button class="btn primary block" id="trnext">Siguiente ›</button>' : '<button class="btn primary block" id="trfinish">🏁 Terminar entreno</button>') + '</div>' +
-    (TRAIN.cooldown ? '<details class="card tight" style="margin-top:12px"' + (TRAIN.idx === TRAIN.ex.length - 1 ? ' open' : '') + '><summary>🧘 Vuelta a la calma' + (TRAIN.cooldownMin ? ' · ' + TRAIN.cooldownMin + ' min' : '') + '</summary><div class="small muted" style="line-height:1.5">' + esc(TRAIN.cooldown) + '</div>' + (TRAIN.cooldownMin ? '<button class="btn sm" data-phase-timer="' + (TRAIN.cooldownMin * 60) + '" style="margin-top:8px">⏱ Iniciar vuelta a la calma</button>' : '') + '</details>' : '') +
+    (TRAIN.cooldown ? '<details class="card tight" style="margin-top:12px"' + (TRAIN.idx === TRAIN.ex.length - 1 ? ' open' : '') + '><summary>🧘 Vuelta a la calma' + (TRAIN.cooldownMin ? ' · ' + TRAIN.cooldownMin + ' min' : '') + '</summary><div class="small muted" style="line-height:1.5">' + esc(TRAIN.cooldown) + '</div>' + (TRAIN.cooldownMin ? '<button class="btn sm" data-phase-kind="cool" data-phase-timer="' + (TRAIN.cx && TRAIN.cx.cool && TRAIN.cx.cool.length ? TRAIN.cx.cool.reduce((a, x) => a + cxExSec(x), 0) : TRAIN.cooldownMin * 60) + '" style="margin-top:8px">⏱ Iniciar vuelta a la calma</button>' : '') + '</details>' : '') +
     '<button class="btn ghost block" id="trfinish2" style="margin-top:8px">Terminar y guardar</button></div>';
   $$('[data-phase-timer]', m).forEach(b => b.onclick = () => {
     if (WORK) { toast('Termina o cancela primero la serie que está en curso'); return; }
     const sec = +b.dataset.phaseTimer;
-    T.mode = 'train'; T.phase = 'FASE'; T.rounds = 0; T.left = sec; T.combos = false;
-    startTick(() => { beep(990,400); vibrate([200,100,200]); speak('Fase terminada'); pill(); if ($('#trainScreen')) drawTrain(); });
+    const kind = b.dataset.phaseKind;
+    T.mode = 'train'; T.phase = TRAIN.cx ? (kind === 'cool' ? 'VUELTA A LA CALMA' : 'CALENTAMIENTO') : 'FASE'; T.rounds = 0; T.left = sec; T.combos = false;
+    startTick(() => {
+      beep(990,400); vibrate([200,100,200]); speak('Fase terminada');
+      if (TRAIN && TRAIN.cx && kind === 'warm') {
+        const next = TRAIN.ex.find(x => x.sets.some(y => !y.done));
+        if (next) { TRAIN.idx = TRAIN.ex.indexOf(next); if (positive(next.transition)) cxStartPause({ sec: positive(next.transition), phase: 'TRANSICIÓN' }); }
+      }
+      pill(); if ($('#trainScreen')) drawTrain();
+    });
     drawTrain();
   });
   m.scrollTop = scroll;
@@ -2033,7 +2050,9 @@ function drawTrain() {
         beep(880, 120); vibrate(60);
         const rest = s.rest === '' || s.rest == null ? e.rest : positive(s.rest);
         const pending = TRAIN.ex.some(x => x.sets.some(y => !y.done));
-        if (!WORK && rest > 0 && pending) startRestInTrain(rest);
+        const guided = TRAIN.cx && e.cxCoach ? cxTrainRest(e, s) : null;
+        if (guided) { if (!WORK) cxStartPause(guided); }
+        else if (!WORK && rest > 0 && pending) startRestInTrain(rest);
       }
       drawTrain();
     }
@@ -2063,8 +2082,9 @@ function drawTrain() {
   if ($('#restPlus', m)) $('#restPlus', m).onclick = () => { T.left += 15; T.adjust = (T.adjust || 0) + 15; updateTimerUI(); };
 }
 function liveFields(e, s) {
+  const repTimer = !!(TRAIN && TRAIN.cx && e.cxCoach && e.type === 'reps');
   return flexibleFields(s, e.type, { units: e, perSet: true, open: !!s._open }) +
-    '<button class="btn block sm countdown-btn" data-countdown ' + ((positive(s.time) > 0 && !s.done) ? '' : 'hidden') + '>⏱ ' + (WORK && WORK.s === s ? 'Cuenta regresiva en curso' : 'Iniciar cuenta regresiva') + '</button>';
+    '<button class="btn block sm countdown-btn" data-countdown ' + (((positive(s.time) > 0 || repTimer) && !s.done) ? '' : 'hidden') + '>⏱ ' + (WORK && WORK.s === s ? 'Cuenta regresiva en curso' : repTimer ? 'Iniciar serie · ' + fmtDur(cxTrainWork(e, s)) : 'Iniciar cuenta regresiva') + '</button>';
 }
 function startRestInTrain(sec) {
   T.mode = 'train'; T.phase = 'DESCANSO'; T.rounds = 0; T.left = sec; T.combos = false;

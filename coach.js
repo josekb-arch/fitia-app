@@ -261,9 +261,9 @@ function cxWorkSec(e) {
   if (e.type === 'distance') return positive(e.time) || (positive(e.dist) / 1000 * 600) || 60;
   const m = String(e.reps || '').match(/\d+(\.\d+)?/g);
   const reps = m ? m.map(Number).reduce((a, b) => a + b, 0) / m.length : 10;
-  return Math.max(15, Math.round(reps * 3.2));
+  return Math.max(10, Math.round(reps * (e.secPerRep || 3.5)));
 }
-function cxExSec(e) { const s = Math.max(1, Math.round(num(e.sets, 1))); return s * cxWorkSec(e) + Math.max(0, s - 1) * positive(e.rest); }
+function cxExSec(e) { const s = Math.max(1, Math.round(num(e.sets, 1))); return s * cxWorkSec(e) + Math.max(0, s - 1) * positive(e.rest) + positive(e.transition); }
 function cxPhaseSec(list) { return (list || []).reduce((a, e) => a + cxExSec(e), 0); }
 function cxSessionSeconds(r) {
   return cxPhaseSec(r.warmupItems) + cxPhaseSec(r.exercises) + cxPhaseSec(r.finisherItems) + cxPhaseSec(r.cooldownItems);
@@ -282,12 +282,14 @@ function cxSessionKcal(r) {
 }
 const cxMin = (sec) => Math.max(1, Math.round(sec / 60));
 function cxPhases(minutes) {
-  if (minutes <= 10) return { warm: 2, cool: 1 };
+  if (minutes <= 10) return { warm: 1, cool: 1 };
   if (minutes <= 15) return { warm: 3, cool: 2 };
+  if (minutes <= 20) return { warm: 3, cool: 3 };
   if (minutes <= 30) return { warm: 5, cool: 3 };
-  if (minutes <= 45) return { warm: 6, cool: 4 };
-  if (minutes <= 60) return { warm: 8, cool: 5 };
-  return { warm: 10, cool: 6 };
+  if (minutes <= 45) return { warm: 6, cool: 5 };
+  if (minutes <= 60) return { warm: 8, cool: 7 };
+  if (minutes <= 75) return { warm: 9, cool: 8 };
+  return { warm: 10, cool: 10 };
 }
 function cxItem(name, o = {}) {
   const e = cxByName(name);
@@ -668,88 +670,383 @@ function cxKindLabel(kind, cfg) {
 }
 
 /* ---------- generador local ---------- */
-function cxLocal(cfg, opts = {}) {
-  cfg = cxNormCfg(cfg);
-  const kind = cxKind(cfg);
-  const ph = cxPhases(cfg.minutes);
-  const total = cfg.minutes * 60;
-  const warmSec = ph.warm * 60, coolSec = ph.cool * 60;
-  const used = new Set();
-  const warmKind = kind === 'box' || kind === 'mixto-box' ? 'box' : kind === 'caminar' ? 'caminar' : kind === 'movilidad' ? 'movilidad' : 'full';
-  const coolKind = kind === 'box' || kind === 'mixto-box' ? 'box' : kind === 'caminar' || kind === 'cardio' ? 'caminar' : kind === 'movilidad' ? 'movilidad' : (cfg.focus || []).some(f => ['piernas'].includes(f)) ? 'piernas' : (cfg.focus || []).some(f => ['pecho', 'espalda', 'hombro', 'brazos'].includes(f)) ? 'tren' : 'full';
-  const warmupItems = cxWarmup(warmKind, cfg, warmSec);
-  const cooldownItems = cxCooldown(coolKind, cfg, coolSec);
-  let mainBudget = total - cxPhaseSec(warmupItems) - cxPhaseSec(cooldownItems);
-  const wantFinisher = cfg.minutes >= 25 && kind !== 'movilidad' && cfg.finisher !== false;
-  let finBudget = 0;
-  if (wantFinisher) { finBudget = Math.min(kind === 'caminar' ? 4 * 60 : 6 * 60, Math.round(mainBudget * 0.18)); mainBudget -= finBudget; }
-  let main = [];
+/* ---------- generador local con tiempos reales ---------- */
+function cxIsEndurance(e) {
+  if (!e || e.type === 'rounds' || e.type === 'reps') return false;
+  if (e.focus === 'hiit' || e.focus === 'movilidad') return false;
+  const lib = cxByName(e.name) || {};
+  return !!(e.continuous || e.interval || lib.grp || CX_PACE[e.name] || ['caminar', 'aire', 'deportes'].includes(e.focus));
+}
+const cxAdjustable = (e) => cxIsEndurance(e) && !e.interval && Math.round(num(e.sets, 1)) === 1;
+function cxCat(e) {
+  const lib = cxByName(e.name) || {};
+  if (e.type === 'rounds' || e.focus === 'box' || lib.m === 'Boxeo') return 'box';
+  if (e.focus === 'hiit') return 'hiit';
+  if (e.focus === 'movilidad') return 'movilidad';
+  if (cxIsEndurance(e)) return /camin|senderismo|marcha/i.test(e.name) ? 'walk' : 'cardio';
+  return 'strength';
+}
+function cxSyncNotes(e, cfg) {
+  if (!cxAdjustable(e)) return;
+  if (e.baseNote == null) e.baseNote = String(e.notes || '').replace(/\s*Meta:[\s\S]*$/, '').trim();
+  e.notes = (e.baseNote + ' ' + cxPaceText(e.name, Math.max(1, Math.round(cxWorkSec(e) / 60)), cfg)).trim();
+}
+function cxCardioNames(cfg) {
   const f = cfg.focus || [];
-  if (kind === 'box') main = cxBoxBlock(cfg, used, mainBudget);
-  else if (kind === 'mixto-box') {
-    const boxPart = cxBoxBlock(cfg, used, Math.round(mainBudget * 0.6));
-    main = boxPart;
-    const rest = mainBudget - cxPhaseSec(boxPart);
-    const strF = f.filter(x => CX_STRENGTH_F.includes(x));
-    if (strF.length && rest > 240) main = main.concat(cxStrengthBlock(strF, cfg, used).slice(0, 3));
-    const rest2 = mainBudget - cxPhaseSec(main);
-    if ((f.includes('caminar') || cfg.goal === 'caminar') && rest2 > 240) main = main.concat(cxWalkBlock(cfg, rest2, used, { continuous: true }));
-    else if (f.some(x => ['cardio', 'aire', 'airelibre', 'deportes'].includes(x)) && rest2 > 240) main = main.concat(cxCardioBlock(cfg, rest2, used, f));
+  let p = [];
+  if ((cfg.equip || []).includes('alberca')) p.push('Natación en alberca');
+  if ((cfg.equip || []).includes('bici')) p.push('Bicicleta al aire libre', 'Ciclismo recreativo');
+  if (f.includes('deportes')) p = p.concat(CX_SPORT_PREF);
+  p = p.concat(['Caminata rápida', 'Marcha nórdica', 'Baile', 'Caminar', 'Caminar con pendiente']);
+  return [...new Set(p)].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); });
+}
+function cxEndItem(cfg, type, seconds, block = 'principal', index = 0) {
+  let names;
+  if (type === 'cardio' || type === 'hiit') names = cxCardioNames(cfg);
+  else names = [cxWalkChoice(cfg), 'Caminar', 'Caminata rápida', 'Marcha nórdica'].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); });
+  if (!names.length) names = cxCardioNames(cfg).concat(['Respiración y relajación']);
+  // La caminata elegida se conserva; el cardio alterna actividades.
+  const name = (type === 'cardio' || type === 'hiit') ? names[index % Math.min(names.length, 3)] : names[0];
+  const walking = /camin|senderismo|marcha/i.test(name);
+  const lib = cxByName(name) || {};
+  const e = { name, type: 'time', sets: 1, reps: '', kg: 0, time: Math.max(10, Math.round(seconds - 40)), timeUnit: 's', rest: 0,
+    rpe: clamp(cxBaseRpe(cfg) - (walking ? 1 : 0), 3, cxRpeCap(cfg)), focus: walking ? 'caminar' : lib.grp === 'deporte' ? 'deportes' : 'aire',
+    block, transition: 40, continuous: true, baseNote: walking ? 'Caminata continua a ritmo en el que puedas hablar.' : 'Ritmo moderado: debes poder hablar.' };
+  cxSyncNotes(e, cfg);
+  return e;
+}
+function cxSegments(cfg, kind) {
+  const f = cfg.focus || [], m = cfg.minutes;
+  const str = f.some(x => CX_STRENGTH_F.includes(x));
+  const walk = f.includes('caminar') || cfg.goal === 'caminar';
+  const cardio = f.some(x => ['cardio', 'aire', 'airelibre', 'deportes', 'hiit'].includes(x));
+  const cardType = f.includes('hiit') ? 'hiit' : 'cardio';
+  const end = walk ? 'walk' : cardio ? cardType : 'walk';
+  const seg = [];
+  const add = (type, weight, final = false) => seg.push({ type, weight, final });
+  if (kind === 'caminar') add('walk', 1);
+  else if (kind === 'cardio') {
+    if (f.includes('hiit')) {
+      if (m >= 45) { add('hiit', 0.5); add('cardio', 0.5); }
+      else add('hiit', 1);
+    } else add('cardio', 1);
+  } else if (kind === 'movilidad') {
+    if (m >= 60) { add('movilidad', 0.55); add('walk', 0.45, true); }
+    else add('movilidad', 1);
+  } else if (kind === 'mixto-box' || kind === 'mixto-caminar') {
+    if (kind === 'mixto-box') add('box', walk || cardio ? 4 : 5);
+    if (str || kind === 'mixto-caminar' && !cardio && !walk) add('strength', kind === 'mixto-box' ? 3 : (walk || cardio ? 5 : 1));
+    if (kind === 'mixto-caminar' && !str && (walk || cardio)) { /* el segundo bloque de cardio se agrega abajo */ }
+    if (walk) add('walk', 3.5);
+    if (cardio) add(cardType, 3.5);
+    if (!seg.length) add('strength', 1);
+  } else if (kind === 'box' || kind === 'fuerza') {
+    const primary = kind === 'box' ? 'box' : 'strength';
+    if (cfg.goal === 'bajar' && m >= 25) { add(primary, 45); add('walk', 25, true); }
+    else if (m >= 75) { add(primary, primary === 'box' ? 0.75 : 0.82); add('walk', primary === 'box' ? 0.25 : 0.18, true); }
+    else if (m >= 45 && primary === 'box') { add('box', 0.85); add('walk', 0.15, true); }
+    else add(primary, 1);
   }
-  else if (kind === 'caminar') main = cxWalkBlock(cfg, mainBudget, used);
-  else if (kind === 'cardio') main = cxCardioBlock(cfg, mainBudget, used, f);
-  else if (kind === 'movilidad') main = cxMobilityBlock(cfg, mainBudget, used);
-  else if (kind === 'mixto-caminar') {
-    const strF = f.filter(x => CX_STRENGTH_F.includes(x));
-    const str = cxStrengthBlock(strF.length ? strF : ['full'], cfg, used);
-    main = str;
-    const rest = mainBudget - cxPhaseSec(str);
-    if (rest > 240) {
-      if (f.includes('caminar') || cfg.goal === 'caminar' || !f.some(x => ['cardio', 'aire', 'airelibre', 'deportes', 'hiit'].includes(x))) main = main.concat(cxWalkBlock(cfg, rest, used, { continuous: cfg.goal !== 'bajar' }));
-      else main = main.concat(cxCardioBlock(cfg, rest, used, f));
+  const sum = seg.reduce((a, s) => a + s.weight, 0) || 1;
+  seg.forEach(s => { s.weight /= sum; if (cfg.finisher === false) s.final = false; });
+  return seg;
+}
+function cxSegmentFor(e, segments) {
+  const c = cxCat(e);
+  let s = segments.find(x => x.type === c);
+  if (!s && (c === 'walk' || c === 'cardio')) s = segments.find(x => x.type === 'walk' || x.type === 'cardio');
+  if (!s && c === 'strength') s = segments.find(x => x.type === 'hiit');
+  return s || null;
+}
+function cxCandidates(cfg, type) {
+  const ok = (names) => [...new Set(names)].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); }).map(name => ({ name }));
+  if (type === 'box') return ok(['Sombra de boxeo', 'Costal por rounds', 'Footwork de boxeo', 'Esquivas y slips', 'Sombra con desplazamientos', 'Jab-recto (1-2)', 'Defensa con bloqueos', 'Uppercut', 'Saltar la cuerda', 'Golpes al aire con mancuernas ligeras']);
+  if (type === 'hiit') return ok(['Jumping jacks', 'Rodillas arriba', 'Talones al glúteo', 'Escaladores', 'Mountain climbers', 'Saltos de tijera laterales', 'Skipping', 'Sentadilla libre', 'Plancha', 'Dead bug']);
+  if (type === 'movilidad') return ['Gato-vaca', 'Rotación de tronco', 'Balanceo de piernas', 'Estiramiento de cadera (zancada baja)', 'Postura del niño', 'Cobra', 'Rotación de columna acostado', 'Estiramiento de isquiotibiales', 'Estiramiento de pecho en puerta', 'Estiramiento de glúteo (figura 4)', 'Bird dog', 'Respiración y relajación'].filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); }).map(name => ({ name }));
+  const fs = (cfg.focus || []).filter(f => CX_STRENGTH_F.includes(f));
+  const pats = [];
+  (fs.length ? fs : ['full']).forEach(f => (CX_PATTERNS[f] || CX_PATTERNS.full).forEach(p => { if (!pats.includes(p)) pats.push(p); }));
+  const collect = (patterns) => {
+    const lists = patterns.map(p => { const c = CX_CANDS[p] || []; return qrShuffle(c.slice(0, 3)).concat(c.slice(3)).filter(n => { const e = cxByName(n); return e && cxUsable(e, cfg); }).map(name => ({ name, p })); });
+    const out = [];
+    for (let j = 0; j < 10; j++) lists.forEach(l => { if (l[j] && !out.some(x => x.name === l[j].name)) out.push(l[j]); });
+    return out;
+  };
+  const primary = collect(pats);
+  // Si hay lesiones o un enfoque limitado, completa con otros ejercicios seguros.
+  return primary.concat(collect(CX_PATTERNS.full).filter(x => !primary.some(y => y.name === x.name)));
+}
+function cxMakeExercise(cfg, type, remaining, all, block = 'principal') {
+  if (remaining < 75) return null;
+  const list = all || [];
+  if (type === 'walk' || type === 'cardio') {
+    if (type === 'walk' && remaining >= 15 * 60 && !list.some(e => e.interval) &&
+        cxKind(cfg) === 'caminar' && cfg.walkStyle !== 'continuo' &&
+        (cfg.goal === 'bajar' || cfg.goal === 'resistencia' || cfg.intensity === 'alta' || cfg.walkStyle === 'intervalos')) {
+      const jog = cxFirst(['Trotar'], cfg);
+      const jogOk = !cxGentle(cfg) && !cxHas(cfg, 'rodilla') && !cxHas(cfg, 'tobillo') && cfg.intensity !== 'suave' && jog;
+      const fast = jogOk ? jog.n : (cxFirst(['Caminata rápida', 'Caminar'], cfg) || {}).n;
+      if (fast) {
+        const fastSec = jogOk ? 60 : 120, slowSec = jogOk ? 120 : 60;
+        const rounds = clamp(Math.floor((remaining * 0.4 - 40) / (fastSec + slowSec)), 2, cxSafe() ? 6 : 8);
+        return { name: fast, type: 'time', sets: rounds, reps: '', kg: 0, time: fastSec, timeUnit: 's', rest: slowSec, rpe: Math.min(cxBaseRpe(cfg) + 1, cxRpeCap(cfg)),
+          notes: 'Intervalos: ' + fmtDur(fastSec) + ' ' + (jogOk ? 'trotando' : 'caminando rápido') + ' + ' + fmtDur(slowSec) + ' caminando suave (el descanso).',
+          focus: 'caminar', block, interval: true, transition: 40 };
+      }
     }
-  } else {
-    const strF = f.filter(x => CX_STRENGTH_F.includes(x));
-    main = cxStrengthBlock(strF.length ? strF : ['full'], cfg, used);
-    if ((cfg.goal === 'bajar' || cfg.goal === 'caminar') && cfg.minutes >= 30 && !wantFinisher) { /* caminata va en finalizador */ }
+    // Divide bloques muy largos para tomar agua entre uno y otro.
+    let size = remaining;
+    if (remaining > 35 * 60 + 120) size = remaining > 65 * 60 ? Math.round(remaining / 3) : Math.round(remaining / 2);
+    if (size < 100 && remaining < 100) return null;
+    const index = list.filter(cxIsEndurance).length;
+    return cxEndItem(cfg, type, size, block, index);
   }
-  main = cxFitMain(main, mainBudget, cfg);
-  let finisherItems = [];
-  if (wantFinisher) {
-    const left = total - cxPhaseSec(warmupItems) - cxPhaseSec(cooldownItems) - cxPhaseSec(main);
-    const fb = Math.max(finBudget, Math.min(left, 8 * 60));
-    const fk = kind === 'box' || kind === 'mixto-box' ? 'box' : kind === 'caminar' || kind === 'cardio' ? 'caminar' : 'fuerza';
-    if (fb >= 120) finisherItems = cxFinisher(fk, cfg, fb, used);
-    // fuerza para bajar grasa: finalizador de caminata
-    if ((kind === 'fuerza' || kind === 'mixto-caminar') && (cfg.goal === 'bajar' || cfg.goal === 'caminar') && fb >= 180) {
-      const w = cxWalkChoice(cfg);
-      if (!finisherItems.some(e => e.name === w) && !main.some(e => e.name === w)) {
-        const m = Math.max(3, Math.round(fb / 60));
-        finisherItems = [{ name: w, type: 'time', sets: 1, reps: '', kg: 0, time: m * 60, timeUnit: 'min', rest: 0, rpe: Math.max(4, cxBaseRpe(cfg) - 1), notes: 'Finalizador de caminata para sumar gasto sin impacto. ' + cxPaceText(w, m, cfg), focus: 'caminar', block: 'final' }];
+  const candidates = cxCandidates(cfg, type);
+  if (!candidates.length) return null;
+  const counts = new Map();
+  list.forEach(e => counts.set(e.name, (counts.get(e.name) || 0) + 1));
+  let choice = candidates[0], best = Infinity;
+  candidates.forEach(c => { const n = counts.get(c.name) || 0; if (n < best) { best = n; choice = c; } });
+  let e;
+  if (type === 'box') {
+    const round = cxRoundLen(cfg), rest = cxGentle(cfg) ? 60 : 45;
+    const sets = Math.min(4, Math.floor((remaining - 40 + rest) / (round + rest)));
+    if (sets < 1) return null;
+    const boxIndex = list.filter(x => cxCat(x) === 'box').length;
+    const combos = [0, 2, 3, 5].map((n, i) => CX_COMBOS[(n + boxIndex + i) % CX_COMBOS.length]);
+    e = { name: choice.name, type: 'rounds', sets, reps: '', kg: 0, time: round, timeUnit: 's', rest, rpe: cxBaseRpe(cfg),
+      notes: /Esquivas|Defensa|Footwork/.test(choice.name) ? 'Defensa y desplazamientos: solo técnica, nunca sparring.' : /Costal/.test(choice.name) ? 'Muévete alrededor del costal y mantén la guardia.' : 'Técnica controlada: vuelve a la guardia después de cada golpe.',
+      combos: /Esquivas|Defensa/.test(choice.name) ? [['slip + 2', 'slip y contragolpe recto'], ['bloqueo + 1-2', 'bloqueo y 1-2']] : combos,
+      focus: 'box', block, drill: /Esquivas|Defensa|Footwork/.test(choice.name) ? 'defensa' : 'combos' };
+  } else if (type === 'strength') {
+    e = cxStrengthEx(choice.name, choice.p, cfg, (cfg.focus || []).find(f => CX_STRENGTH_F.includes(f)) || 'full');
+  } else if (type === 'hiit') {
+    e = { name: choice.name, type: 'time', sets: cxGentle(cfg) ? 3 : 4, reps: '', kg: 0, time: cxGentle(cfg) ? 30 : 40, timeUnit: 's', rest: 30, rpe: cxBaseRpe(cfg), notes: 'Intervalo controlado, sin llegar al agotamiento.', focus: 'hiit', block };
+  } else {
+    e = { name: choice.name, type: 'time', sets: 2, reps: '', kg: 0, time: 60, timeUnit: 's', rest: 10, rpe: 4, notes: 'Movimiento lento, sin dolor.', focus: 'movilidad', block };
+  }
+  e.block = block;
+  e.transition = 40;
+  e.secPerRep = 3.5;
+  while (e.sets > 1 && cxExSec(e) > remaining) e.sets--;
+  if (cxExSec(e) > remaining) return null;
+  // Evita fragmentos de una sola serie o un solo round; completa con series de bloques existentes o cardio.
+  if (e.sets === 1 && list.length) return null;
+  return e;
+}
+function cxFitEdge(items, budget, cfg) {
+  items = (items || []).slice();
+  while (items.length > 1 && items.length * 60 > budget) {
+    const last = items.length - 1;
+    items.splice(/Respiración/.test(items[last].name) && items.length > 2 ? last - 1 : last, 1);
+  }
+  if (!items.length) return items;
+  const work = Math.max(items.length * 10, Math.round(budget - items.length * 30));
+  const weights = items.map(e => Math.max(15, cxWorkSec(e)));
+  let acc = 0;
+  const sum = weights.reduce((a, b) => a + b, 0);
+  items.forEach((e, i) => {
+    const t = i === items.length - 1 ? work - acc : Math.max(10, Math.round(work * weights[i] / sum));
+    acc += t;
+    e.type = 'time'; e.sets = 1; e.time = t; e.rest = 0; e.transition = 30;
+    e.timeUnit = t >= 60 && t % 60 === 0 ? 'min' : 's';
+    if (/Mantén sin rebotar/.test(e.notes || '')) e.notes = 'Mantén sin rebotar y cambia de lado a la mitad del tiempo.';
+  });
+  // Ningún round o ejercicio de box supera 2 minutos seguidos para menores.
+  if (cxSafe()) {
+    for (let i = 0; i < items.length; i++) {
+      const e = items[i];
+      if ((cxByName(e.name) || {}).m !== 'Boxeo' || e.time <= 120) continue;
+      let extra = e.time - 120;
+      e.time = 120; e.timeUnit = 'min';
+      const others = items.filter(x => x !== e && (cxByName(x.name) || {}).m !== 'Boxeo');
+      if (others.length) { others[0].time += extra; others[0].timeUnit = others[0].time % 60 === 0 ? 'min' : 's'; }
+      else {
+        items.push({ name: 'Calentamiento articular', type: 'time', sets: 1, reps: '', kg: 0, time: Math.max(10, extra - 30), rest: 0, transition: 30, notes: '' });
       }
     }
   }
-  // Completa el tiempo si faltan ejercicios (p. ej. por lesiones o poco equipo) con caminata, cardio suave o movilidad segura.
-  {
-    const sum = () => cxPhaseSec(warmupItems) + cxPhaseSec(main) + cxPhaseSec(finisherItems) + cxPhaseSec(cooldownItems);
-    let guard = 0;
-    while (total - sum() > 5 * 60 && guard++ < 6) {
-      const gap = total - sum();
-      const usedNow = new Set(main.concat(finisherItems).map(e => e.name));
-      const walkName = ['Caminar', 'Caminata rápida', 'Marcha nórdica', 'Caminar con pendiente'].find(n => { const e = cxByName(n); return e && cxInjuryOk(e, cfg) && !usedNow.has(n); });
-      if (walkName && kind !== 'movilidad') {
-        const m = Math.max(5, Math.round(gap / 60));
-        const tgt = finisherItems.length ? finisherItems : main;
-        tgt.push({ name: walkName, type: 'time', sets: 1, reps: '', kg: 0, time: m * 60, timeUnit: 'min', rest: 0, rpe: Math.max(4, cxBaseRpe(cfg) - 1), notes: (finisherItems.length ? 'Finalizador de caminata. ' : 'Caminata. ') + cxPaceText(walkName, m, cfg), focus: 'caminar', block: finisherItems.length ? 'final' : 'principal' });
+  return items;
+}
+function cxLabelBlocks(r) {
+  const cfg = cxNormCfg(r.cfg || {});
+  const counts = {};
+  let prev = '', run = 0;
+  (r.exercises || []).forEach(e => {
+    const c = cxCat(e);
+    if (c !== prev || run >= 4 && (c === 'strength' || c === 'hiit' || c === 'movilidad')) {
+      counts[c] = (counts[c] || 0) + 1;
+      run = 0;
+    }
+    prev = c; run++;
+    if (cfg.minutes >= 45 && (c === 'strength' || c === 'hiit')) e.group = 'Circuito ' + counts[c];
+    else if (cfg.minutes >= 45 && c === 'box') e.group = 'Bloque de box';
+    else if (cfg.minutes >= 45 && (c === 'walk' || c === 'cardio')) e.group = c === 'walk' ? 'Bloque de caminata' : 'Bloque de cardio';
+    else delete e.group;
+  });
+}
+function cxFitSession(r, cfg) {
+  cfg = cxNormCfg(cfg || r.cfg || {});
+  const target = cfg.minutes * 60;
+  r.timing = 2; r.targetMin = cfg.minutes;
+  ['warmupItems', 'exercises', 'finisherItems', 'cooldownItems'].forEach(k => { if (!Array.isArray(r[k])) r[k] = []; });
+  const ph = cxPhases(cfg.minutes);
+  const kind = r.kind || cxKind(cfg);
+  const types = cxEdgeKinds(cfg, kind);
+  if (!r.warmupItems.length) r.warmupItems = cxWarmup(types.warm, cfg, ph.warm * 60);
+  if (!r.cooldownItems.length) r.cooldownItems = cxCooldown(types.cool, cfg, ph.cool * 60);
+  r.warmupItems = cxFitEdge(r.warmupItems, ph.warm * 60, cfg);
+  r.cooldownItems = cxFitEdge(r.cooldownItems, ph.cool * 60, cfg);
+  const segments = cxSegments(cfg, kind);
+  const all = () => r.exercises.concat(r.finisherItems);
+  all().forEach(e => {
+    e.transition = 40;
+    e.secPerRep = 3.5;
+    if (cxSafe()) {
+      if (e.rpe != null) e.rpe = Math.min(num(e.rpe, 6), 7);
+      const boxing = cxCat(e) === 'box';
+      if (boxing && (e.type === 'rounds' || e.type === 'time')) e.time = Math.min(positive(e.time) || 60, 120);
+      if (!boxing && !e.interval) e.sets = Math.min(Math.max(1, Math.round(num(e.sets, 1))), 4);
+      if (e.type === 'rounds') e.sets = Math.min(Math.max(1, Math.round(num(e.sets, 1))), 6);
+    }
+  });
+  const total = () => cxSessionSeconds(r);
+  const body = target - cxPhaseSec(r.warmupItems) - cxPhaseSec(r.cooldownItems);
+  const actual = (s) => all().filter(e => cxSegmentFor(e, segments) === s).reduce((a, e) => a + cxExSec(e), 0);
+  const remove = (list, e) => { const i = list.indexOf(e); if (i >= 0) list.splice(i, 1); };
+  const locate = (e) => r.exercises.includes(e) ? r.exercises : r.finisherItems;
+  const reduceContinuous = (e, amount) => {
+    const current = cxWorkSec(e);
+    e.type = 'time';
+    e.time = Math.max(10, Math.round(current - amount));
+    cxSyncNotes(e, cfg);
+  };
+
+  // Recorta primero la parte que más se excede respecto a la estructura elegida.
+  let guard = 0;
+  while (total() > target && guard++ < 1000) {
+    const excess = total() - target;
+    const ranked = segments.slice().sort((a, b) => (actual(b) - body * b.weight) - (actual(a) - body * a.weight));
+    const extras = all().filter(e => !cxSegmentFor(e, segments));
+    let pool = extras.length ? extras : [];
+    if (!pool.length) {
+      for (const s of ranked) { pool = all().filter(e => cxSegmentFor(e, segments) === s); if (pool.length) break; }
+    }
+    if (!pool.length) break;
+    const continuous = pool.filter(cxAdjustable).sort((a, b) => cxWorkSec(b) - cxWorkSec(a));
+    const adjustable = continuous.find(e => cxWorkSec(e) - excess >= 90);
+    if (adjustable) { reduceContinuous(adjustable, excess); break; }
+    const e = pool[pool.length - 1];
+    const same = all().filter(x => cxSegmentFor(x, segments) === cxSegmentFor(e, segments));
+    // Si quitarlo deja un hueco grande, reduce series o tiempo gradualmente.
+    if (cxAdjustable(e)) {
+      if (cxWorkSec(e) > 90) { reduceContinuous(e, Math.min(excess, cxWorkSec(e) - 90)); continue; }
+      if (all().length > 1) { remove(locate(e), e); continue; }
+      reduceContinuous(e, excess); break;
+    }
+    const sets = Math.max(1, Math.round(num(e.sets, 1)));
+    if (sets > 1) {
+      const one = cxWorkSec(e) + positive(e.rest);
+      if (one <= excess || same.length === 1) { e.sets = sets - 1; continue; }
+      // Quitar una serie aún puede dejarlo dentro del margen inferior.
+      if (one - excess <= target * 0.04) { e.sets = sets - 1; continue; }
+    }
+    if (same.length > 1 || all().length > 1 && !cxSegmentFor(e, segments)) { remove(locate(e), e); continue; }
+    // Último ejercicio de un enfoque: reduce también otros bloques.
+    const others = all().filter(x => x !== e);
+    const otherAdj = others.filter(cxAdjustable).find(x => cxWorkSec(x) > 90);
+    if (otherAdj) { reduceContinuous(otherAdj, Math.min(excess, cxWorkSec(otherAdj) - 90)); continue; }
+    const multi = others.filter(x => num(x.sets, 1) > 1).sort((a, b) => b.sets - a.sets)[0];
+    if (multi) { multi.sets--; continue; }
+    if (others.length) { remove(locate(others[others.length - 1]), others[others.length - 1]); continue; }
+    if (e.type === 'time' || e.type === 'rounds') { e.time = Math.max(15, Math.round(cxWorkSec(e) - excess)); break; }
+    break;
+  }
+
+  // Completa con ejercicios, circuitos, rounds o cardio, según el enfoque.
+  guard = 0;
+  const blocked = new Set();
+  while (target - total() >= 75 && guard++ < 300) {
+    const remaining = target - total();
+    const ranked = segments.filter(s => !blocked.has(s)).sort((a, b) => (body * b.weight - actual(b)) - (body * a.weight - actual(a)));
+    if (!ranked.length) break;
+    const s = ranked[0];
+    const deficit = body * s.weight - actual(s);
+    let budget = remaining;
+    if (!(s.type === 'walk' || s.type === 'cardio') && deficit > 0) budget = Math.min(remaining, Math.max(deficit, 1));
+    if (s.type === 'walk' || s.type === 'cardio') {
+      budget = Math.min(remaining, deficit >= 100 ? deficit : remaining);
+      // Para el ajuste exacto final, amplía un bloque continuo existente.
+      const existing = all().filter(e => cxAdjustable(e) && cxSegmentFor(e, segments) === s).pop();
+      if (existing && (budget < 180 || cxWorkSec(existing) < 20 * 60)) {
+        existing.type = 'time';
+        existing.time = Math.round(cxWorkSec(existing) + budget);
+        cxSyncNotes(existing, cfg);
         continue;
       }
-      const mob = ['Gato-vaca', 'Rotación de tronco', 'Estiramiento de cadera (zancada baja)', 'Postura del niño', 'Bird dog', 'Puente de glúteo', 'Dead bug', 'Estiramiento de hombros cruzado', 'Respiración y relajación'].map(n => cxByName(n)).filter(e => e && cxInjuryOk(e, cfg) && !usedNow.has(e.n));
-      if (!mob.length) break;
-      let left = gap;
-      for (const e of mob) { if (left < 60) break; const t = Math.min(left, 120); main.push({ name: e.n, type: 'time', sets: 2, reps: '', kg: 0, time: Math.round(t / 2 / 5) * 5, timeUnit: 's', rest: 10, rpe: 4, notes: 'Movilidad suave para completar la sesión.', focus: 'movilidad', block: 'principal' }); left -= t; }
+    }
+    let e = cxMakeExercise(cfg, s.type, budget, all(), s.final ? 'final' : 'principal');
+    if (!e && budget < remaining && deficit > 60) {
+      // Permite un ejercicio un poco mayor si otro bloque puede compensar; evita pasarse.
+      e = cxMakeExercise(cfg, s.type, Math.min(remaining, deficit + 60), all(), s.final ? 'final' : 'principal');
+    }
+    if (!e) {
+      // Antes de abandonar este enfoque, agrega una serie a un ejercicio existente.
+      const grow = all().filter(x => cxSegmentFor(x, segments) === s && !cxAdjustable(x) && !x.interval &&
+        num(x.sets, 1) < (x.type === 'rounds' ? (cxSafe() ? 6 : 8) : 4) &&
+        cxWorkSec(x) + positive(x.rest) <= remaining).sort((a, b) => a.sets - b.sets);
+      if (grow.length && deficit > 30) { grow[0].sets = Math.round(num(grow[0].sets, 1)) + 1; continue; }
+      blocked.add(s); continue;
+    }
+    if (s.final) r.finisherItems.push(e);
+    else {
+      // Conserva el orden de los bloques: principal primero, cardio al final.
+      const si = segments.indexOf(s);
+      let pos = r.exercises.length;
+      while (pos > 0) {
+        const ps = cxSegmentFor(r.exercises[pos - 1], segments);
+        const pi = ps ? segments.indexOf(ps) : -1;
+        if (pi > si) pos--; else break;
+      }
+      r.exercises.splice(pos, 0, e);
     }
   }
-  const r = cxAssemble(cfg, { kind, warmupItems, exercises: main, finisherItems, cooldownItems }, 'local');
+
+  // Ajuste final exacto sin subir la intensidad.
+  let diff = Math.round(target - total());
+  if (diff >= 100) {
+    const preferred = segments.find(s => s.type === 'walk' || s.type === 'cardio');
+    const type = preferred ? preferred.type : segments.some(s => s.type === 'cardio' || s.type === 'hiit') ? 'cardio' : 'walk';
+    const dest = cfg.finisher !== false && r.finisherItems.length ? r.finisherItems : r.exercises;
+    const existing = all().filter(cxAdjustable).pop();
+    if (existing) { existing.type = 'time'; existing.time = Math.round(cxWorkSec(existing) + diff); cxSyncNotes(existing, cfg); }
+    else dest.push(cxEndItem(cfg, type, diff, dest === r.finisherItems ? 'final' : 'principal'));
+  } else if (diff > 0) {
+    const existing = all().filter(cxAdjustable).pop();
+    if (existing) { existing.type = 'time'; existing.time = Math.round(cxWorkSec(existing) + diff); cxSyncNotes(existing, cfg); }
+    else if (r.cooldownItems.length) { const c = r.cooldownItems[r.cooldownItems.length - 1]; c.time = Math.round(cxWorkSec(c) + diff); c.timeUnit = c.time % 60 === 0 ? 'min' : 's'; }
+  } else if (diff < 0) {
+    const c = all().filter(cxAdjustable).sort((a, b) => cxWorkSec(b) - cxWorkSec(a))[0];
+    if (c && cxWorkSec(c) + diff >= 15) reduceContinuous(c, -diff);
+  }
+  all().forEach(e => { if (cxAdjustable(e)) cxSyncNotes(e, cfg); });
+  cxLabelBlocks(r);
+  return cxRefresh(r);
+}
+function cxEdgeKinds(cfg, kind) {
+  const f = cfg.focus || [];
+  return {
+    warm: kind === 'box' || kind === 'mixto-box' ? 'box' : kind === 'caminar' ? 'caminar' : kind === 'movilidad' ? 'movilidad' : 'full',
+    cool: kind === 'box' || kind === 'mixto-box' ? 'box' : kind === 'caminar' || kind === 'cardio' ? 'caminar' : kind === 'movilidad' ? 'movilidad' : f.includes('piernas') ? 'piernas' : f.some(x => ['pecho', 'espalda', 'hombro', 'brazos'].includes(x)) ? 'tren' : 'full'
+  };
+}
+function cxLocal(cfg, opts = {}) {
+  cfg = cxNormCfg(cfg);
+  const kind = cxKind(cfg), ph = cxPhases(cfg.minutes), types = cxEdgeKinds(cfg, kind);
+  const warmupItems = cxFitEdge(cxWarmup(types.warm, cfg, ph.warm * 60), ph.warm * 60, cfg);
+  const cooldownItems = cxFitEdge(cxCooldown(types.cool, cfg, ph.cool * 60), ph.cool * 60, cfg);
+  const r = cxAssemble(cfg, { kind, warmupItems, exercises: [], finisherItems: [], cooldownItems }, 'local');
+  cxFitSession(r, cfg);
   if (opts.scale) cxScaleSession(r, opts.scale, cfg);
   return r;
 }
@@ -776,12 +1073,15 @@ function cxRefresh(r) {
   r.cooldown = cxPhaseText(r.cooldownItems);
   r.estMin = cxMin(cxSessionSeconds(r));
   r.estKcal = cxSessionKcal(r);
-  const bag = (r.exercises || []).filter(e => e.type === 'rounds' && /costal|sombra|manoplas|esquivas|defensa|footwork|uppercut|jab|gancho/i.test(e.name));
+  const bag = (r.exercises || []).concat(r.timing === 2 ? (r.finisherItems || []) : []).filter(e => e.type === 'rounds' && (e.focus === 'box' || /costal|sombra|manoplas|esquivas|defensa|footwork|uppercut|jab|gancho/i.test(e.name)));
   if (bag.length) {
-    const rounds = bag.reduce((a, e) => a + Math.round(num(e.sets, 1)), 0);
-    const work = Math.round(bag.reduce((a, e) => a + num(e.time), 0) / bag.length);
-    const rest = Math.round(bag.reduce((a, e) => a + num(e.rest), 0) / bag.length) || 60;
-    r.boxing = { rounds: clamp(rounds, 1, 20), work: clamp(work, 30, 300), rest: clamp(rest, 15, 180), combos: bag.flatMap(e => e.combos || []).map(c => Array.isArray(c) ? c : [String(c), '']).filter((c, i, a) => a.findIndex(x => x[0] === c[0]) === i) };
+    const seq = bag.map(e => ({ name: e.name, sets: Math.max(1, Math.round(num(e.sets, 1))), work: Math.round(cxWorkSec(e)), rest: Math.round(positive(e.rest)), transition: Math.round(positive(e.transition)) }));
+    if (cxSafe()) seq.forEach(e => { e.work = Math.min(e.work, 120); });
+    const rounds = seq.reduce((a, e) => a + e.sets, 0);
+    const work = Math.round(seq.reduce((a, e) => a + e.work * e.sets, 0) / rounds);
+    const rest = Math.round(seq.reduce((a, e) => a + e.rest * e.sets, 0) / rounds);
+    r.boxing = { rounds, work: clamp(work, 30, cxSafe() ? 120 : 300), rest: clamp(rest, 0, 180), combos: bag.flatMap(e => e.combos || []).map(c => Array.isArray(c) ? c : [String(c), '']).filter((c, i, a) => a.findIndex(x => x[0] === c[0]) === i) };
+    if (r.timing === 2) r.boxing.sequence = seq;
   } else delete r.boxing;
   return r;
 }
@@ -801,6 +1101,7 @@ function cxScaleSession(r, k, cfg) {
     }
   });
   if (k > 1 && r.kind === 'fuerza') all.forEach(e => { if (e.type === 'reps' && /^\d+$/.test(String(e.reps))) e.reps = String(Math.min(20, num(e.reps) + 1)); });
+  if (r.timing === 2) return cxFitSession(r, cxNormCfg(cfg || r.cfg || {}));
   return cxRefresh(r);
 }
 
@@ -834,10 +1135,14 @@ async function cxGenerate(cfg, opts = {}) {
   }
   try {
     const allowed = EXERCISES.filter(e => cxUsable(e, cfg) || e.m === 'Movilidad').map(e => e.n + ' | ' + e.m + ' | ' + e.e);
-    const system = SAFETY_SYS + ' Eres entrenador. Crea UNA sesión en español de México con esta estructura: calentamiento, bloque principal, finalizador opcional y vuelta a la calma con estiramientos. Usa solo nombres exactos de la lista permitida. Respeta equipo, lesiones, nivel e intensidad. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7, descansos suficientes, nada extremo. ' +
+    const system = SAFETY_SYS + ' Eres entrenador. Crea UNA sesión en español de México con esta estructura: calentamiento, bloque principal, finalizador opcional y vuelta a la calma con estiramientos. Usa solo nombres exactos de la lista permitida. Respeta equipo, lesiones, nivel e intensidad. La duración real debe ser exactamente los minutos indicados (máximo ±10%). Calcula cada ejercicio así: trabajo por serie = promedio de repeticiones × 3.5 segundos, o los segundos indicados; suma descanso entre series; suma 40 segundos de transición por ejercicio principal o finalizador y 30 segundos por ejercicio de calentamiento o vuelta a la calma. Box: cada round más los descansos entre rounds. Caminata y cardio: duración completa. Llena las sesiones largas con más ejercicios, circuitos y bloques de caminata o cardio, sin superar los límites de seguridad. Una sesión de 90 minutos para bajar grasa puede ser: 10 min de calentamiento, 45 min de fuerza o box, 25 min de caminata o cardio y 10 min de vuelta a la calma. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7, descansos suficientes, nada extremo. ' +
       'Responde SOLO JSON: {"nombre":"...","calentamiento":[{"nombre":"...","segundos":60}],"ejercicios":[{"nombre":"...","tipo":"reps|time|rounds","series":3,"reps":"10-12","segundos":0,"descanso":60,"rpe":6,"tempo":"2-0-2","notas":"...","combos":["1-2"]}],"finalizador":[{"nombre":"...","tipo":"time","series":2,"segundos":60,"descanso":30}],"vueltaALaCalma":[{"nombre":"...","segundos":30}]}';
     const user = JSON.stringify({
-      minutosTotales: cfg.minutes, queEntrenar: cfg.focus, equipo: cfg.equip.length ? cfg.equip : ['peso corporal'], nivel: cxLevel(cfg), objetivo: lbl(CX_GOALS, cfg.goal),
+      minutosTotales: cfg.minutes, segundosTotales: cfg.minutes * 60,
+      distribucionSegundos: { calentamiento: cxPhases(cfg.minutes).warm * 60, vueltaALaCalma: cxPhases(cfg.minutes).cool * 60,
+        bloques: cxSegments(cfg, cxKind(cfg)).map(x => ({ tipo: x.type, segundos: Math.round((cfg.minutes - cxPhases(cfg.minutes).warm - cxPhases(cfg.minutes).cool) * 60 * x.weight) })) },
+      limites: { seriesMaximas: cxSafe() ? 4 : 5, rpeMaximo: cxRpeCap(cfg), segundosMaximosRound: cxSafe() ? 120 : 180 },
+      queEntrenar: cfg.focus, equipo: cfg.equip.length ? cfg.equip : ['peso corporal'], nivel: cxLevel(cfg), objetivo: lbl(CX_GOALS, cfg.goal),
       intensidad: cfg.intensity, lesionesOZonasAEvitar: cfg.injuries, diasPorSemana: cfg.days, edad: num(S.profile.age) || 'desconocida', ejerciciosPermitidos: allowed
     });
     let timer;
@@ -885,13 +1190,13 @@ function cxFromAI(data, cfg) {
     const out = arr.map(x => { const e = exByName(String((x && x.nombre) || '').trim()); if (!e || !cxInjuryOk(e, cfg)) return null; return cxItem(e.n, { time: clamp(Math.round(num(x.segundos, 40)) || 40, 15, 900) }); }).filter(Boolean);
     return out.length ? out : fallback;
   };
-  const main = (Array.isArray(data.ejercicios) ? data.ejercicios : []).slice(0, 12).map(x => conv(x, 'principal')).filter(Boolean);
+  const main = (Array.isArray(data.ejercicios) ? data.ejercicios : []).slice(0, 40).map(x => conv(x, 'principal')).filter(Boolean);
   const seen = new Set(); const uniq = main.filter(e => !seen.has(e.name) && seen.add(e.name));
   if (!uniq.length) throw new Error('badjson');
   // Si la IA omitió una parte pedida (p. ej. caminata), se completa con el generador local.
   const wantsWalk = (cfg.focus || []).includes('caminar') || cfg.goal === 'caminar';
   const isWalk = (e) => /camin|senderismo|marcha/i.test(e.name);
-  const fin = (Array.isArray(data.finalizador) ? data.finalizador : []).slice(0, 3).map(x => conv(x, 'final')).filter(Boolean);
+  const fin = (Array.isArray(data.finalizador) ? data.finalizador : []).slice(0, 10).map(x => conv(x, 'final')).filter(Boolean);
   if (wantsWalk && !uniq.some(isWalk) && !fin.some(isWalk)) {
     const lw = base.exercises.concat(base.finisherItems).filter(isWalk);
     if (lw.length) fin.push(...lw.map(e => ({ ...e, block: 'final' })));
@@ -899,7 +1204,7 @@ function cxFromAI(data, cfg) {
   if ((cfg.focus || []).includes('box') && !uniq.some(e => (exByName(e.name) || {}).m === 'Boxeo')) throw new Error('nobox');
   const r = cxAssemble(cfg, { kind: base.kind, warmupItems: phase(data.calentamiento, base.warmupItems), exercises: uniq, finisherItems: fin, cooldownItems: phase(data.vueltaALaCalma, base.cooldownItems) }, 'ai');
   if (typeof data.nombre === 'string' && data.nombre.trim()) r.name = data.nombre.trim().slice(0, 80);
-  return cxRefresh(r);
+  return cxFitSession(r, cfg);
 }
 
 /* ---------- cambiar ejercicio ---------- */
@@ -931,8 +1236,12 @@ function cxSwap(r, block, i, name) {
   else if (pick.grp) { n = { ...old, name: pick.n, type: old.type === 'rounds' && pick.lt !== 'rounds' ? 'time' : old.type }; if (n.type === 'time' || n.type === 'distance') n.notes = (old.interval ? '' : '') + cxPaceText(pick.n, Math.round(cxWorkSec(old) * num(old.sets, 1) / 60), cfg); }
   else { n = cxStrengthEx(pick.n, old.pattern || cxPatternOf(pick.n), cfg, old.focus); n.sets = old.sets; n.block = old.block; if (old.notes && /Finalizador|Complementario/.test(old.notes)) n.notes = old.notes; }
   n.block = old.block || 'principal';
+  if (r.timing === 2) {
+    n.transition = old.transition ?? 40; n.secPerRep = 3.5;
+    if (!pick.grp) delete n.continuous;
+  }
   list[i] = n;
-  cxRefresh(r);
+  if (r.timing === 2) cxFitSession(r, cfg); else cxRefresh(r);
   return true;
 }
 
@@ -1067,12 +1376,17 @@ async function cxBuildPlan(cfg, useAI) {
       let r;
       if (useAI && !aiUsed && w === 1) { r = await cxGenerate(dcfg); aiUsed = r.source === 'ai'; }
       else r = cxLocal(dcfg);
-      if (t.focus.includes('caminar') && t.focus.length === 1) {
-        const wm = cxWalkMinutesForWeek(cfg, weeks, w);
-        const main = r.exercises.filter(e => e.focus === 'caminar');
-        const cur = main.reduce((a, e) => a + cxExSec(e), 0) / 60;
-        if (main.length && cur > 0) { const f = wm / cur; main.forEach(e => { if (e.sets > 1 && e.interval) e.sets = Math.max(2, Math.round(e.sets * f)); else e.time = Math.max(300, Math.round(e.time * f / 30) * 30); }); }
-      } else cxScaleSession(r, k, dcfg);
+      // Cada sesión conserva el tiempo elegido; la progresión cambia la intensidad dentro de los límites.
+      const all = r.exercises.concat(r.finisherItems);
+      if (tag === 'Descarga') {
+        all.forEach(e => { e.rpe = clamp((num(e.rpe) || 5) - 1, 3, cxRpeCap(dcfg)); });
+        all.forEach(e => { if ((e.type === 'reps' || e.type === 'rounds') && e.sets > 2) e.sets--; });
+      } else if (k > 1) {
+        all.forEach(e => {
+          if (e.type === 'reps' || e.type === 'rounds') e.rpe = clamp((num(e.rpe) || 5) + 1, 3, cxRpeCap(dcfg));
+        });
+      }
+      cxFitSession(r, dcfg);
       r.name = 'S' + w + ' · ' + t.label + ' · ' + fmtShort(date);
       r.planRef = { planId: plan.id, week: w, date };
       cxRefresh(r);
@@ -1163,6 +1477,8 @@ function cxExCard(e, i, block, editable) {
   if (positive(e.rest)) meta.push('Descanso ' + fmtDur(e.rest));
   if (e.tempo && e.type === 'reps') meta.push('Tempo ' + esc(e.tempo));
   if (num(e.rpe)) meta.push('RPE ' + esc(e.rpe));
+  if (e.transition != null) meta.push('Total ~' + fmtDur(cxExSec(e)) + ' (incluye ' + fmtDur(e.transition) + ' de transición)');
+  if (e.group) meta.unshift(esc(e.group));
   const lib = exByName(e.name);
   return '<div class="card tight qr-ex cx-ex" data-cx="' + i + '" data-block="' + block + '"><div class="between"><b>' + (i + 1) + '. ' + (lib ? lib.i + ' ' : '') + esc(e.name) + '</b>' +
     (editable ? '<div class="row" style="gap:4px"><button type="button" class="btn sm" data-cxact="swap" aria-label="Cambiar ejercicio">↻ Cambiar</button><button type="button" class="icon-btn" data-cxact="remove" aria-label="Quitar">✕</button></div>' : '') + '</div>' +
@@ -1191,22 +1507,34 @@ function cxWalkSummary(r) {
   const goalSteps = cxGentle(cxNormCfg(r.cfg || {})) ? 8000 : 10000;
   return '<div class="note cx-walk" style="margin-top:10px">🚶 Caminata: ~' + Math.round(mins) + ' min · ~' + (Math.round(km * 100) / 100) + ' km · ~' + Math.round(steps).toLocaleString('es-MX') + ' pasos. Meta diaria sugerida: ' + goalSteps.toLocaleString('es-MX') + ' pasos' + (today ? ' (hoy llevas ' + today.toLocaleString('es-MX') + ')' : '') + '.</div>';
 }
+function cxDurationNote(r, editable) {
+  const target = num(r.targetMin || (r.cfg && r.cfg.minutes));
+  const sec = cxSessionSeconds(r);
+  const off = target && Math.abs(sec - target * 60) > target * 60 * 0.1;
+  let h = '<div class="small muted cx-duration">Tiempo estimado: ' + esc(fmtDur(sec)) + (target ? ' · elegiste ' + target + ' min' : '') + '. Incluye ejercicio, descansos y cambios entre ejercicios.</div>';
+  if (editable && target && (r.timing !== 2 || off)) {
+    h += '<div class="small muted" style="margin-top:6px">' + (r.timing !== 2 ? 'Esta sesión se guardó con una versión anterior. ' : '') +
+      '<button type="button" class="btn sm" data-cxact="fit-time">Ajustar a ' + target + ' min</button></div>';
+  }
+  return h;
+}
 function cxSessionHtml(r, opts = {}) {
   const editable = opts.editable !== false;
   cxRefresh(r);
   const cfg = cxNormCfg(r.cfg || {});
   let h = '<div class="qr-summary"><span class="tag">' + esc(r.source === 'ai' ? '✨ Creada con IA' : '⚙️ Generada sin conexión') + '</span><b>~' + r.estMin + ' min</b><span class="small muted">~' + r.estKcal + ' kcal</span></div>' +
+    cxDurationNote(r, editable) +
     (r.fallback ? '<p class="small muted">' + esc(r.fallback) + '</p>' : '') +
     '<div class="small muted" style="margin:4px 0 8px">Objetivo: ' + esc(plain(lbl(CX_GOALS, cfg.goal))) + ' · Nivel: ' + esc(cfg.level) + ' · Intensidad: ' + esc(cfg.intensity) + (cfg.injuries.length ? ' · Evitando: ' + esc(cfg.injuries.map(k => lbl(CX_INJ, k).toLowerCase()).join(', ')) : '') + '</div>';
   if (opts.progression) h += opts.progression;
   if (editable) h += '<label class="f">Nombre</label><input class="inp" id="cxName" value="' + esc(r.name) + '">';
   else h += '<h3 style="margin-top:8px">' + esc(r.name) + '</h3>';
   h += '<div style="margin-top:10px">' + cxPhaseCard('🔥 Calentamiento', r.warmupItems, r.warmupMin) + '</div>';
-  h += '<h3 class="cx-block">💪 Bloque principal</h3>' + (r.exercises || []).map((e, i) => cxExCard(e, i, 'main', editable)).join('');
-  if (r.finisherItems && r.finisherItems.length) h += '<h3 class="cx-block">⚡ Finalizador</h3>' + r.finisherItems.map((e, i) => cxExCard(e, i, 'final', editable)).join('');
+  h += '<h3 class="cx-block">💪 Bloque principal · ' + cxMin(cxPhaseSec(r.exercises)) + ' min</h3>' + (r.exercises || []).map((e, i) => cxExCard(e, i, 'main', editable)).join('');
+  if (r.finisherItems && r.finisherItems.length) h += '<h3 class="cx-block">⚡ Finalizador · ' + cxMin(cxPhaseSec(r.finisherItems)) + ' min</h3>' + r.finisherItems.map((e, i) => cxExCard(e, i, 'final', editable)).join('');
   h += cxPhaseCard('🧘 Vuelta a la calma y estiramientos', r.cooldownItems, r.cooldownMin);
   h += cxWalkSummary(r);
-  if (r.boxing) h += '<div class="card tight cx-box"><b>🥊 Rounds de box</b><div class="small muted">' + r.boxing.rounds + ' rounds de ' + fmtDur(r.boxing.work) + ' con ' + fmtDur(r.boxing.rest) + ' de descanso</div>' +
+  if (r.boxing) h += '<div class="card tight cx-box"><b>🥊 Rounds de box</b><div class="small muted">' + (r.boxing.sequence ? r.boxing.rounds + ' rounds en total · ' + fmtDur(r.boxing.sequence.reduce((a, b, i, arr) => a + b.sets * b.work + (b.sets - 1) * b.rest + (i < arr.length - 1 ? positive(arr[i + 1].transition) : 0), 0)) + ' con descansos y transiciones' : r.boxing.rounds + ' rounds de ' + fmtDur(r.boxing.work) + ' con ' + fmtDur(r.boxing.rest) + ' de descanso') + '</div>' +
     (r.boxing.combos.length ? '<div class="cx-combos">' + r.boxing.combos.map(c => '<span class="tag">' + esc(cxComboText(c)) + '</span>').join(' ') + '</div>' : '') +
     '<button type="button" class="btn block" data-cxact="rounds" style="margin-top:8px">⏱️ Iniciar rounds con timer</button></div>';
   h += '<p class="note" style="margin-top:10px">' + (cxSafe() ? 'Entrena con técnica, toma agua y descansa. Si usas pesas, hazlo con supervisión de un adulto o entrenador. ' : '') + 'Si algo te duele, detente.</p>';
@@ -1218,6 +1546,18 @@ function cxStartRounds(r) {
   T.cfg.rounds = r.boxing.rounds; T.cfg.work = r.boxing.work; T.cfg.rest = r.boxing.rest;
   closeAllSheets();
   openBoxTimer(false, true);
+  if (r.boxing.sequence && r.boxing.sequence.length) {
+    const flat = [];
+    r.boxing.sequence.forEach((b, bi) => {
+      for (let i = 0; i < b.sets; i++) {
+        const next = r.boxing.sequence[bi + 1];
+        flat.push({ name: b.name, work: b.work, rest: i < b.sets - 1 ? b.rest : (next ? positive(next.transition) : 0) });
+      }
+    });
+    T.sequence = flat;
+    T.rounds = flat.length;
+    T.left = flat[0].work;
+  }
   const m = $('#timerScreen');
   if (m && r.boxing.combos.length) {
     const box = document.createElement('div'); box.className = 'card tight'; box.style.marginTop = '12px';
@@ -1329,13 +1669,15 @@ function cxSheet(opts = {}) {
       if (f === 'sets') e.sets = Math.max(1, Math.round(num(e.sets, 1)));
       cxRefresh(r);
       const sm = $('.qr-summary', body); if (sm) { $('b', sm).textContent = '~' + r.estMin + ' min'; $$('span', sm)[1].textContent = '~' + r.estKcal + ' kcal'; }
+      const dn = $('.cx-duration', body); if (dn) dn.textContent = 'Tiempo estimado: ' + fmtDur(cxSessionSeconds(r)) + (r.targetMin ? ' · elegiste ' + r.targetMin + ' min' : '') + '. Incluye ejercicio, descansos y cambios entre ejercicios.';
     };
     body.onclick = (ev) => {
       const b = ev.target.closest('[data-cxact]'); if (!b) return;
       const a = b.dataset.cxact;
       if (a === 'rounds') { cxStartRounds(r); return; }
+      if (a === 'fit-time') { cxFitSession(r, cxNormCfg({ ...(r.cfg || {}), minutes: r.targetMin || 30 })); result(); return; }
       if (a === 'apply-prog') {
-        if (prog && !progApplied) { (r.exercises || []).concat(r.finisherItems || []).forEach(e => prog.apply(e)); progApplied = true; cxRefresh(r); toast('Sugerencia aplicada'); }
+        if (prog && !progApplied) { (r.exercises || []).concat(r.finisherItems || []).forEach(e => prog.apply(e)); progApplied = true; if (r.timing === 2) cxFitSession(r, cxNormCfg(r.cfg || {})); else cxRefresh(r); toast('Sugerencia aplicada'); }
         result(); return;
       }
       const c = b.closest('[data-cx]'); if (!c) return;
@@ -1355,7 +1697,7 @@ function cxSheet(opts = {}) {
     const days = plan.days.filter(d => d.week === w);
     const tag = days[0] ? days[0].tag : '';
     body.innerHTML = '<div class="qr-summary"><span class="tag">' + esc(plan.source === 'ai' ? '✨ Con IA' : '⚙️ Sin conexión') + '</span><b>' + esc(plan.title) + '</b></div>' +
-      '<p class="small muted">Del ' + fmtShort(plan.start) + ' al ' + fmtShort(plan.end) + '. Cada semana sube poco a poco el volumen o la intensidad; la semana de descarga baja el volumen para recuperar.</p>' +
+      '<p class="small muted">Del ' + fmtShort(plan.start) + ' al ' + fmtShort(plan.end) + '. Todas las sesiones duran el tiempo que elegiste. La intensidad sube poco a poco y la semana de descarga es más suave.</p>' +
       '<div class="chips qr-chips">' + Array.from({ length: plan.weeks }, (_, i) => '<button type="button" class="chip ' + (w === i + 1 ? 'on' : '') + '" data-pw="' + (i + 1) + '">Sem ' + (i + 1) + '</button>').join('') + '</div>' +
       '<div class="small" style="margin:6px 0"><b>Semana ' + w + ':</b> ' + esc(tag) + '</div>' +
       days.map((d, i) => '<div class="card tight"><div class="between"><div><b>' + esc(CX_WD_FULL[d.weekday][0].toUpperCase() + CX_WD_FULL[d.weekday].slice(1)) + ' ' + fmtShort(d.date) + ' · ' + esc(d.label) + '</b><div class="small muted">~' + d.routine.estMin + ' min · ~' + d.routine.estKcal + ' kcal · ' + d.routine.exercises.length + ' ejercicios</div></div><button type="button" class="btn sm" data-pd="' + plan.days.indexOf(d) + '">Ver</button></div>' +
@@ -1439,6 +1781,167 @@ function cxSavedSheet(id) {
 /* ---------- enganches con la app existente ---------- */
 quickRoutineSheet = function () { cxSheet(); };
 
+
+/* ---------- Entrenar ahora: sesión guiada con el mismo cálculo de tiempo ---------- */
+let CX_GUIDE = null;
+function cxTrainRest(e, s) {
+  if (!TRAIN || !TRAIN.cx || !e || !e.cxCoach) return null;
+  const i = e.sets.indexOf(s);
+  const later = e.sets.slice(i + 1).some(x => !x.done) || e.sets.slice(0, i).some(x => !x.done);
+  if (later) return { sec: s.rest === '' || s.rest == null ? positive(e.rest) : positive(s.rest), phase: 'DESCANSO' };
+  const idx = TRAIN.ex.indexOf(e);
+  const order = TRAIN.ex.slice(idx + 1).concat(TRAIN.ex.slice(0, idx));
+  const next = order.find(x => x.sets.some(y => !y.done));
+  if (next) {
+    TRAIN.idx = TRAIN.ex.indexOf(next);
+    return { sec: next.transition != null ? positive(next.transition) : 40, phase: 'TRANSICIÓN' };
+  }
+  return { sec: 0, phase: 'DESCANSO' };
+}
+function cxStartPause(pause) {
+  if (!pause || pause.sec <= 0) { speak('Serie terminada'); return; }
+  startRestInTrain(pause.sec);
+  T.phase = pause.phase;
+  updateTimerUI();
+}
+function cxTrainWork(e, s) {
+  if (!e || !s) return 0;
+  if (e.type === 'reps' && e.cxCoach) return positive(e.cxWork) || cxWorkSec({ type: 'reps', reps: e.target || s.reps });
+  return positive(s.time) || (e.cxCoach ? positive(e.cxWork) : 0);
+}
+
+function cxGuideSteps(t) {
+  const steps = [];
+  const add = (e, phase, workFn, isEdge) => {
+    const sets = isEdge ? [{ time: cxWorkSec(e), done: !!e._guideDone }] : e.sets;
+    const pending = sets.map((s, i) => ({ s, i })).filter(x => !x.s.done);
+    if (!pending.length) return;
+    const tr = positive(e.transition);
+    if (tr && pending.length === sets.length) steps.push({ kind: 'TRANSICIÓN', sec: tr, phase, name: e.name, notes: 'Prepárate para el siguiente ejercicio.' });
+    pending.forEach((x, j) => {
+      const work = workFn(e, x.s);
+      steps.push({
+        kind: e.type === 'rounds' ? 'ROUND' : 'TRABAJO', sec: work, phase, name: e.name,
+        detail: isEdge ? '' : (e.type === 'rounds' ? 'Round ' : 'Serie ') + (x.i + 1) + ' de ' + sets.length + (e.type === 'reps' ? ' · ' + (e.target || x.s.reps || 10) + ' reps controladas' : ''),
+        notes: e.notes || '', group: e.group || '', ex: e, set: x.s, isEdge
+      });
+      if (x.i < sets.length - 1) {
+        const rest = isEdge ? positive(e.rest) : (x.s.rest === '' || x.s.rest == null ? positive(e.rest) : positive(x.s.rest));
+        if (rest > 0) steps.push({ kind: 'DESCANSO', sec: rest, phase, name: e.name, notes: e.group && /caminata|cardio/i.test(e.group) ? 'Recupera el ritmo suavemente.' : 'Descansa y toma agua.' });
+      }
+    });
+  };
+  (t.cx.warm || []).forEach(e => add(e, '🔥 Calentamiento', e => cxWorkSec(e), true));
+  t.ex.forEach(e => add(e, e.cxFinal ? '⚡ Finalizador' : '💪 Bloque principal', cxTrainWork, false));
+  (t.cx.cool || []).forEach(e => add(e, '🧘 Vuelta a la calma', e => cxWorkSec(e), true));
+  return steps.filter(s => s.sec > 0);
+}
+
+function cxOpenGuide() {
+  if (!TRAIN || !TRAIN.cx) return;
+  if (WORK) { toast('Termina o cancela primero la serie que está en curso'); return; }
+  stopTick(); T.running = false; T.mode = 'train'; pill();
+  const t = TRAIN;
+  let g = t.cx.guide;
+  if (!g || g.idx >= g.steps.length) {
+    g = { steps: cxGuideSteps(t), idx: 0, running: true, last: Date.now(), iv: null, skipped: 0 };
+    if (g.steps.length) g.leftMs = g.steps[0].sec * 1000;
+    t.cx.guide = g;
+  }
+  CX_GUIDE = g;
+  $('#cxGuide')?.remove();
+  const m = document.createElement('div');
+  m.id = 'cxGuide'; m.className = 'fullscreen'; m.style.zIndex = '68';
+  document.body.appendChild(m);
+  g.running = true; g.last = Date.now();
+
+  const finishStep = (skipped) => {
+    const st = g.steps[g.idx];
+    if (st && st.set) {
+      if (st.isEdge) st.ex._guideDone = true;
+      else if (!skipped) {
+        st.set.done = true;
+        if (st.ex.type === 'time' || st.ex.type === 'rounds' || st.ex.type === 'distance') st.set.time = st.sec;
+        const i = t.ex.indexOf(st.ex); if (i >= 0) t.idx = i;
+      } else {
+        st.set.done = true;
+      }
+    }
+    if (skipped) g.skipped++;
+    g.idx++;
+    while (g.idx < g.steps.length) {
+      const n = g.steps[g.idx];
+      if (n.set && !n.isEdge && n.set.done) { g.idx++; continue; }
+      break;
+    }
+    if (g.idx < g.steps.length) g.leftMs = g.steps[g.idx].sec * 1000;
+    else { g.leftMs = 0; g.running = false; clearInterval(g.iv); }
+  };
+  const announce = () => {
+    beep(880, 180); vibrate([150, 80, 150]);
+    const st = g.steps[g.idx];
+    if (st) speak(st.kind === 'DESCANSO' ? 'Descanso' : st.kind === 'TRANSICIÓN' ? 'Prepárate: ' + st.name : st.name);
+    else speak('Terminaste tu rutina');
+  };
+  const close = () => {
+    tick(false);
+    g.running = false; clearInterval(g.iv); g.iv = null;
+    m.remove(); CX_GUIDE = null;
+    if (TRAIN === t) drawTrain();
+    pill();
+  };
+  const renderGuide = () => {
+    const st = g.steps[g.idx];
+    const remaining = st ? Math.max(0, Math.ceil(g.leftMs / 1000)) + g.steps.slice(g.idx + 1).reduce((a, x) => a + x.sec, 0) : 0;
+    const next = g.steps.slice(g.idx + 1).find(x => x.set);
+    m.innerHTML = '<div class="inner"><div class="between"><h2>🏃 Sesión guiada</h2><button class="x" id="cgClose" aria-label="Volver al entrenamiento">✕</button></div>' +
+      '<div class="small muted" style="margin:8px 0 18px">' + esc(t.name) + ' · quedan ' + fmtT(remaining) + '</div>' +
+      '<div class="bar"><i style="width:' + Math.round((g.steps.length ? g.idx / g.steps.length : 1) * 100) + '%;background:var(--acc)"></i></div>' +
+      (st ? '<div class="card" style="text-align:center;margin-top:18px"><div class="small muted">' + esc(st.phase) + (st.group ? ' · ' + esc(st.group) : '') + '</div>' +
+        '<div class="phase" style="margin-top:16px">' + esc(st.kind) + '</div><h2>' + esc(st.name) + '</h2>' +
+        (st.detail ? '<div class="small">' + esc(st.detail) + '</div>' : '') +
+        '<div class="bigtime" id="cgTime" style="margin:22px 0">' + fmtT(Math.ceil(g.leftMs / 1000)) + '</div>' +
+        (st.notes ? '<p class="small muted">' + esc(st.notes) + '</p>' : '') + '</div>' +
+        (next ? '<div class="card tight"><span class="small muted">Después</span><div><b>' + esc(next.name) + '</b> · ' + esc(next.detail || fmtDur(next.sec)) + '</div></div>' : '') +
+        '<div class="row" style="margin-top:16px"><button class="btn primary block" id="cgPause">' + (g.running ? '⏸ Pausar' : '▶ Continuar') + '</button><button class="btn" id="cgSkip">Saltar paso</button></div>' +
+        '<p class="small muted" style="margin-top:14px">La sesión avanza sola por el calentamiento, los ejercicios, los descansos y la vuelta a la calma. Si saltas pasos, terminarás antes del tiempo elegido.</p>'
+        : '<div class="card" style="text-align:center;margin-top:24px"><h2>✅ Sesión completada</h2><p>' + (g.skipped ? 'Terminaste la guía; algunos pasos se saltaron.' : 'Completaste todas las partes de tu rutina.') + '</p><button class="btn primary block" id="cgFinish">Terminar y guardar</button></div>') +
+      '<button class="btn ghost block" id="cgManual" style="margin-top:10px">Volver al entrenamiento manual</button></div>';
+    $('#cgClose', m).onclick = close;
+    $('#cgManual', m).onclick = close;
+    if ($('#cgPause', m)) $('#cgPause', m).onclick = () => { tick(false); g.running = !g.running; g.last = Date.now(); renderGuide(); };
+    if ($('#cgSkip', m)) $('#cgSkip', m).onclick = () => { finishStep(true); g.last = Date.now(); renderGuide(); };
+    if ($('#cgFinish', m)) $('#cgFinish', m).onclick = () => { close(); finishTraining(); };
+  };
+  function tick(draw = true) {
+    if (TRAIN !== t) { clearInterval(g.iv); m.remove(); return; }
+    if (!g.running) return;
+    const now = Date.now();
+    let delta = Math.max(0, now - g.last);
+    g.last = now;
+    let changed = false;
+    while (g.running && g.idx < g.steps.length && delta >= g.leftMs) {
+      delta -= g.leftMs;
+      finishStep(false);
+      changed = true;
+    }
+    if (g.idx < g.steps.length) g.leftMs -= delta;
+    if (changed) { announce(); renderGuide(); }
+    else if (draw) {
+      // Actualiza sólo los tiempos restantes sin reconstruir los controles.
+      const el = $('#cgTime', m);
+      if (el) el.textContent = fmtT(Math.ceil(g.leftMs / 1000));
+      const info = m.querySelector('.inner > .small.muted');
+      const remaining = Math.ceil(g.leftMs / 1000) + g.steps.slice(g.idx + 1).reduce((a, x) => a + x.sec, 0);
+      if (info) info.textContent = t.name + ' · quedan ' + fmtT(remaining);
+    }
+  }
+  clearInterval(g.iv);
+  g.iv = setInterval(() => tick(true), 250);
+  g.tick = tick;
+  renderGuide();
+}
+
 const _cxStartTraining = startTraining;
 startTraining = function (id, transient = null) {
   const before = TRAIN;
@@ -1451,8 +1954,21 @@ startTraining = function (id, transient = null) {
   _cxStartTraining(id, arg);
   if (TRAIN && TRAIN !== before) {
     const src = transient || S.routines.find(x => x.id === id);
-    if (src) { TRAIN.routineId = src.id; TRAIN.cx = src.cx ? { boxing: src.boxing || null, finisher: (src.finisherItems || []).map(e => e.name) } : null; }
-    if (TRAIN.cx && TRAIN.cx.boxing && $("#trainScreen")) drawTrain();
+    if (src) {
+      TRAIN.routineId = src.id;
+      if (src.cx) cxRefresh(src);
+      TRAIN.cx = src.cx ? { boxing: src.boxing || null, finisher: (src.finisherItems || []).map(e => e.name), warm: copyData(src.warmupItems || []), cool: copyData(src.cooldownItems || []), total: cxSessionSeconds(src) } : null;
+      if (TRAIN.cx) {
+        const items = (src.exercises || []).concat((src.finisherItems || []).map(e => ({ ...e, block: 'final' })));
+        TRAIN.ex.forEach((x, i) => {
+          const e = items[i]; if (!e) return;
+          x.cxCoach = true; x.cxWork = cxWorkSec(e); x.transition = positive(e.transition);
+          x.cxFinal = e.block === 'final';
+          if (e.type === 'distance' && !positive(e.time)) x.sets.forEach(y => { y.time = cxWorkSec(e); });
+        });
+      }
+    }
+    if (TRAIN.cx && $("#trainScreen")) drawTrain();
   }
 };
 
@@ -1469,11 +1985,17 @@ drawTrain = function () {
   _cxDrawTrain();
   const m = $('#trainScreen'); if (!m || !TRAIN) return;
   const e = TRAIN.ex[TRAIN.idx]; if (!e) return;
+  if (TRAIN.cx && TRAIN.cx.warm) {
+    const chips = $('.chips', m);
+    const total = TRAIN.cx.total || 0;
+    if (chips) chips.insertAdjacentHTML('beforebegin', '<div class="card tight cx-guide-launch"><b>⏱️ Duración estimada: ' + esc(fmtDur(total)) + '</b><div class="small muted" style="margin:4px 0 8px">Sigue el temporizador desde el calentamiento hasta la vuelta a la calma, con descansos y cambios de ejercicio.</div><button class="btn primary block" id="cxGuideBtn">▶ ' + (TRAIN.cx.guide ? 'Continuar sesión guiada' : 'Iniciar sesión guiada completa') + '</button></div>');
+    if ($('#cxGuideBtn', m)) $('#cxGuideBtn', m).onclick = cxOpenGuide;
+  }
   const card = $('.card h2', m)?.closest('.card');
   if (card && exByName(e.name) && !$('.cx-how', card)) card.insertAdjacentHTML('beforeend', cxHowHtml(e.name));
   if (TRAIN.cx && TRAIN.cx.boxing && !$('#cxRoundsBtn', m)) {
     const chips = $('.chips', m);
-    if (chips) chips.insertAdjacentHTML('afterend', '<button class="btn block" id="cxRoundsBtn" style="margin-bottom:10px">🥊 Rounds con timer · ' + TRAIN.cx.boxing.rounds + ' rounds de ' + fmtDur(TRAIN.cx.boxing.work) + '</button>');
+    if (chips) chips.insertAdjacentHTML('afterend', '<button class="btn block" id="cxRoundsBtn" style="margin-bottom:10px">🥊 Rounds con timer · ' + TRAIN.cx.boxing.rounds + ' rounds' + (TRAIN.cx.boxing.sequence ? '' : ' de ' + fmtDur(TRAIN.cx.boxing.work)) + '</button>');
     const b = $('#cxRoundsBtn', m); if (b) b.onclick = () => cxStartRounds({ boxing: TRAIN.cx.boxing });
   }
 };
@@ -1543,7 +2065,8 @@ document.addEventListener('click', async (ev) => {
   }
 });
 
-window.FitIACoach = Object.assign(window.FitIACoach || {}, { cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds });
+Object.assign(window, { cxExSec, cxTrainWork, cxTrainRest, cxStartPause });
+window.FitIACoach = Object.assign(window.FitIACoach || {}, { cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds, cxFromAI, cxFitSession, cxGuideSteps, cxOpenGuide });
 
 const _cxRoutineMinutes = routineMinutes;
 routineMinutes = function (r) { if (r && r.cx) { cxRefresh(r); return r.estMin; } return _cxRoutineMinutes(r); };
