@@ -1,5 +1,5 @@
-const CACHE = 'fitia-v1.7.0';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './limits.js', './describe.js', './coach.js', './data.js', './foods.js', './cloud.js', './features-train.js', './recipes-data.js', './features-food.js', './features-prog.js', './barcode.js', './foods/codigos-0.json', './foods/codigos-1.json', './foods/codigos-2.json', './foods/codigos-3.json', './foods/codigos-4.json', './foods/codigos-5.json', './foods/codigos-6.json', './foods/codigos-nombres.json',  './vendor/zxing-0.21.3.min.js', './foods/manifest.json', './foods/db-0.json', './foods/db-1.json', './foods/db-2.json', './foods/db-3.json', './foods/db-4.json', './foods/db-5.json', './foods/db-6.json', './foods/db-7.json', './foods/db-8.json', './foods/restaurantes.json', './foods/mexicanos-1.json', './foods/supermercado-0.json', './foods/supermercado-1.json', './foods/supermercado-2.json', './foods/supermercado-3.json', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
+const CACHE = 'fitia-v1.8.0';
+const ASSETS = ['./', './index.html', './styles.css', './app.js', './limits.js', './describe.js', './coach.js', './data.js', './foods.js', './cloud.js', './features-train.js', './recipes-data.js', './features-food.js', './features-prog.js', './features-social.js', './barcode.js', './foods/codigos-0.json', './foods/codigos-1.json', './foods/codigos-2.json', './foods/codigos-3.json', './foods/codigos-4.json', './foods/codigos-5.json', './foods/codigos-6.json', './foods/codigos-nombres.json',  './vendor/zxing-0.21.3.min.js', './foods/manifest.json', './foods/db-0.json', './foods/db-1.json', './foods/db-2.json', './foods/db-3.json', './foods/db-4.json', './foods/db-5.json', './foods/db-6.json', './foods/db-7.json', './foods/db-8.json', './foods/restaurantes.json', './foods/mexicanos-1.json', './foods/supermercado-0.json', './foods/supermercado-1.json', './foods/supermercado-2.json', './foods/supermercado-3.json', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(a => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
@@ -13,3 +13,9 @@ self.addEventListener('fetch', (e) => {
   }).catch(() => req.mode === 'navigate' ? caches.match('./index.html') : Response.error())));
 });
 self.addEventListener('notificationclick', (e) => { e.notification.close(); e.waitUntil(self.clients.matchAll({ type: 'window' }).then(cs => cs.length ? cs[0].focus() : self.clients.openWindow('./'))); });
+
+self.addEventListener('push', (e) => {
+  let d = { title: 'FitIA', body: 'Tienes un recordatorio en FitIA 💪', url: './' };
+  try { if (e.data) d = Object.assign(d, e.data.json()); } catch (_) { try { d.body = e.data.text(); } catch (__) {} }
+  e.waitUntil(self.registration.showNotification(d.title, { body: d.body, icon: './icons/icon-192.png', badge: './icons/icon-192.png', data: { url: d.url || './' } }));
+});
