@@ -42,7 +42,7 @@ function detail(id){
        const r={id:b.id,name:b.name,en:b.en,cat:b.cat,min:b.min,difficulty:x[1],servings:b.servings,g:x[2],
         k:n[0],p:n[1],c:n[2],f:n[3],fi:n[4],az:n[5],na:n[6],
         ings:x[4].map(([i,g])=>({n:manifest.foods[i].n,g,label:displayFood(manifest.foods[i])})),
-        steps:x[5],allergens:x[6],tags:b.tags,photo:b.photo,photoCredit:manifest.photos[b.photo]||null};
+        steps:x[5],allergens:x[6],cost:x[7],tags:b.tags,photo:b.photo,photoCredit:manifest.photos[b.photo]||null};
        details.set(r.id,r);
      });
    }).catch(e=>{shardLoads.delete(si);throw e;}));
@@ -52,6 +52,10 @@ function detail(id){
    if(S.recipeSnapshots[id])return S.recipeSnapshots[id];
    throw e;
  });
+}
+function recipeCost(r){
+ if(window.FitIAMenuCore&&Array.isArray(r.ings))return FitIAMenuCore.costOf(r.ings);
+ return typeof r.cost==='number'?r.cost:null;
 }
 function displayFood(f){
  const n=f.n;
@@ -281,7 +285,7 @@ async function openDetail(id,changed){
  box.innerHTML=
    '<div class="rx-hero">'+visual(r,true)+'</div>'+
    '<h3 class="rx-title">'+esc(r.name)+'</h3><div class="muted rx-en" lang="en">'+esc(r.en)+'</div>'+
-   '<div class="rx-actions" style="margin:10px 0"><span class="tag">'+esc(r.cat)+'</span><span class="tag">⏱ '+r.min+' min</span><span class="tag">'+esc(r.difficulty)+'</span><button type="button" class="btn sm" id="rxDFav"></button></div>'+
+   '<div class="rx-actions" style="margin:10px 0"><span class="tag">'+esc(r.cat)+'</span><span class="tag">⏱ '+r.min+' min</span><span class="tag">'+esc(r.difficulty)+'</span>'+(recipeCost(r)!=null?'<span class="tag">≈ $'+Math.round(recipeCost(r))+' MXN por porción</span>':'')+'<button type="button" class="btn sm" id="rxDFav"></button></div>'+
    '<div class="rx-actions" style="margin-bottom:12px">'+r.tags.map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+'</div>'+
    '<div class="card tight"><b>Información nutricional por porción</b><div class="rx-nutri">'+[['k','kcal',''],['p','Proteína','g'],['c','Carbohidratos','g'],['f','Grasa','g'],['fi','Fibra','g'],['az','Azúcar','g'],['na','Sodio','mg']].map(([k,l,u])=>'<div><b>'+fmt(r[k])+u+'</b><span>'+l+'</span></div>').join('')+'</div></div>'+
    '<div class="card tight" style="margin-top:10px"><b>Alérgenos</b><p class="small" style="margin:5px 0 0">'+(r.allergens.length?esc(r.allergens.join(', ')):'No se identificaron alérgenos comunes en estos ingredientes.')+' Revisa las etiquetas de los productos, especialmente avena, proteínas en polvo y alimentos empacados.</p></div>'+
@@ -297,7 +301,7 @@ async function openDetail(id,changed){
  function fav(){const b=$('#rxDFav',box);b.textContent=isFav(r.id)?'♥ En favoritos':'♡ Favorito';b.setAttribute('aria-pressed',String(isFav(r.id)));}
  function scale(){
    $('#rxIngredients',box).innerHTML=r.ings.map(i=>'<div class="item"><div class="grow"><b>'+esc(i.label||i.n)+'</b></div><div class="small muted">'+grams(i.g*servings)+'</div></div>').join('');
-   $('#rxTotal',box).textContent='Total para '+servingText(servings)+': '+Math.round(r.k*servings)+' kcal · '+fmt(r.p*servings)+' g proteína · '+fmt(r.c*servings)+' g carbohidratos · '+fmt(r.f*servings)+' g grasa';
+   $('#rxTotal',box).textContent='Total para '+servingText(servings)+': '+Math.round(r.k*servings)+' kcal · '+fmt(r.p*servings)+' g proteína · '+fmt(r.c*servings)+' g carbohidratos · '+fmt(r.f*servings)+' g grasa'+(recipeCost(r)!=null?' · ≈ $'+Math.round(recipeCost(r)*servings)+' MXN':'');
  }
  const si=$('#rxServings',box);
  si.onchange=()=>{const v=Number(si.value);if(!Number.isFinite(v)||v<.5||v>50){toast('Elige entre 0.5 y 50 porciones');si.value=servings;return;}servings=v;scale();};

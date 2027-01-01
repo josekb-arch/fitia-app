@@ -168,10 +168,10 @@ function aisle(name){
  if(/^agua/.test(n))return 'Despensa y aceites';
  if(/leche de|crema de (cacahuate|almendra)|coco rallado|atun|sardina|hummus/.test(n))return 'Despensa y aceites';
  if(/huevo|clara de|leche|yogur|queso|panela|cottage|requeson|kefir|tofu|mantequilla|crema acida/.test(n))return 'Lácteos, huevo y refrigerados';
- if(/tortilla de nopal|tortilla|cebada|mijo|tostada|pan |pan$|pan integral|pan arabe|arroz|avena|pasta|quinoa|cuscus|galleta|granola|tortitas|nixtamal|frijol|lenteja|garbanzo|alubia/.test(n))return 'Granos, leguminosas y panadería';
+ if(/tortilla de nopal|tortilla|cebada|mijo|tostada|pan |pan$|pan integral|pan arabe|panecillo|bolillo|fideos|bulgur|arroz|avena|pasta|quinoa|cuscus|galleta|granola|tortitas|nixtamal|frijol|lenteja|garbanzo|alubia/.test(n))return 'Granos, leguminosas y panadería';
  if(/pollo|pechuga|bistec|\bres\b|pavo|salmon|camaron|pescado|carne|cerdo|lomo|jamon/.test(n))return 'Carnes y pescados';
- if(/aguacate|jitomate|tomate|cebolla|espinaca|nopal|calabac|brocoli|pepino|lechuga|platano|manzana|fresa|mango|papaya|limon|chile|camote|\bpapa\b|zanahoria|cilantro|pimiento|pera|naranja|mandarina|pina|sandia|melon|frambuesa|moras|arandano|uva|kiwi|durazno|ciruela|guayaba|tuna|acelga|champinon|\bcol\b|repollo|apio|ajo|chayote|ejote|coliflor|elote|chicharo|datil/.test(n))return 'Frutas y verduras';
- if(/aceite|cacahuate|almendra|nuez|nueces|canela|\bsal\b|salsa|miel|cafe|cacao|cocoa|chia|semillas|linaza|pepitas|palomitas|chocolate|proteina|edamame/.test(n))return 'Despensa y aceites';
+ if(/aguacate|jitomate|tomate|cebolla|espinaca|nopal|calabac|brocoli|pepino|lechuga|platano|manzana|fresa|mango|papaya|limon|chile|camote|\bpapa\b|zanahoria|cilantro|pimiento|pera|naranja|mandarina|pina|sandia|melon|frambuesa|moras|arandano|uva|kiwi|durazno|ciruela|guayaba|tuna|jicama|berenjena|perejil|jengibre|albahaca|tamarindo|acelga|champinon|\bcol\b|repollo|apio|ajo|chayote|ejote|coliflor|elote|chicharo|datil/.test(n))return 'Frutas y verduras';
+ if(/tahini|miso|aceituna|harina|aceite|cacahuate|almendra|nuez|nueces|canela|\bsal\b|salsa|miel|cafe|cacao|cocoa|chia|semillas|linaza|pepitas|palomitas|chocolate|proteina|edamame/.test(n))return 'Despensa y aceites';
  return typeof guessAisle==='function'?guessAisle(name):'Otros';
 }
 function shopping(p){
@@ -428,10 +428,19 @@ async function makeCraving(text){
  let result=null,source='offline',note='';
  const allowed=C.allowed(Object.assign({},cfg,{time:0,budget:'normal',strictPantry:false,pantryMode:'off'}));
  const tk=C.tokens(text).filter(w=>!['tengo','antojo','de','algo','quiero','comer','unos','unas','un','una'].includes(w));
- const synonyms={taco:['tortilla'],tacos:['tortilla'],pizza:['pizza','pita','pan'],hamburguesa:['hamburguesa','carne'],burger:['hamburguesa','carne'],dulce:['chocolate','platano','datiles'],chocolate:['cocoa','cacao','chocolate'],helado:['helado','yogurt','yogur'],pasta:['pasta'],papas:['papa'],sushi:['arroz','salmon','pescado'],hotdog:['salchicha'],antojito:['tortilla','tostada']};
+ const synonyms={taco:['tortilla'],tacos:['tortilla'],pizza:['pizza','pita','pan'],hamburguesa:['hamburguesa','carne'],burger:['hamburguesa','carne'],dulce:['chocolate','platano','datiles'],chocolate:['cocoa','cacao','chocolate'],helado:['helado','yogurt','yogur'],pasta:['pasta'],papas:['papa'],sushi:['arroz','salmon','pescado'],hotdog:['salchicha'],antojito:['tortilla','tostada'],sandwich:['torta','sandwich'],sanduche:['torta'],japones:['japonesa'],asiatico:['asiatica'],italiano:['italiana'],mediterraneo:['mediterranea'],malteada:['licuado'],airfryer:['air'],freidora:['air']};
  const expanded=[...tk];tk.forEach(w=>{if(synonyms[w])expanded.push(...synonyms[w]);});
  const ranked=allowed.map(it=>{
-   let score=0;expanded.forEach(w=>{if(norm(it.name).includes(w))score+=3;else if(it.search.includes(w))score+=1;});
+   let score=0;
+   const nm=it._craveName||(it._craveName=' '+norm(it.name).replace(/[^a-z0-9]+/g,' ')+' ');
+   const tg=it._craveTags||(it._craveTags=norm((it.tags||[]).join(' ')));
+   expanded.forEach(w=>{
+     if(nm.includes(' '+w))score+=5;
+     else if(nm.includes(w))score+=3;
+     else if(tg.includes(w))score+=3;
+     else if(it.search.includes(w))score+=1;
+   });
+   if(score>0&&it.kind==='receta')score+=.6;
    return {it,score:score+(C.taste(it).score||0)*.1+Math.random()*.2};
  }).sort((a,b)=>b.score-a.score);
  if(getOpenAIKey()&&isOnline()){

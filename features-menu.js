@@ -49,6 +49,8 @@ const fetched=new Map();
 function cachedJSON(p){if(!fetched.has(p))fetched.set(p,json(p).catch(e=>{fetched.delete(p);throw e;}));return fetched.get(p);}
 
 const PRICES=[
+  [/bolillo|panecillo/,75],[/bulgur/,35],[/fideos.*soba|soba/,65],[/tahini/,350],[/miso/,300],
+  [/jicama|berenjena/,40],[/albahaca|perejil/,150],[/jengibre/,120],[/aceituna/,160],[/harina de maiz/,35],
  [/^agua/,0],[/salmon/,380],[/camaron|langost/,260],[/proteina (en polvo|vegetal)|whey/,500],
  [/almendr|nueces|nuez |pistache|maranon|pinon/,320],[/arandano|frambuesa|moras/,180],
  [/\bres\b|bistec|arrachera|carne/,220],[/cerdo|lomo/,130],[/pollo|pavo/,120],[/pescado|tilapia|atun|sardina/,140],
@@ -160,7 +162,7 @@ async function load(){
 const ALLERGENS=[
  ['Huevo',/^(huevos?|claras?|egg|eggs)$/,/ (huevos?|claras? de huevo|omelette|mayonesa|egg|eggs) /],
  ['Lácteos',/^(lacteos?|lactosa|leche|dairy|derivados lacteos)$/,/ (leche|yogur|yogurt|queso|quesos|panela|cottage|requeson|oaxaca|whey|mantequilla|crema acida|mozzarella|cheddar|kefir|helado|lacteos?) /],
- ['Gluten',/^(gluten|trigo|celiaco|celiaca)$/,/ (gluten|trigo|pan|panes|pasta|harina|espagueti|cuscus|galletas|galletita|wrap|pita|bagel|hamburguesa|burger|pizza|sandwich|tortilla de harina|avena|cebada|centeno|couscous|bun|tacos? dorados?) /],
+ ['Gluten',/^(gluten|trigo|celiaco|celiaca)$/,/ (gluten|trigo|bolillo|bulgur|soba|fideos|pan|panes|pasta|harina|espagueti|cuscus|galletas|galletita|wrap|pita|bagel|hamburguesa|burger|pizza|sandwich|tortilla de harina|avena|cebada|centeno|couscous|bun|tacos? dorados?) /],
  ['Cacahuate',/^(cacahuates?|mani|peanut|peanuts)$/,/ (cacahuates?|mani|peanuts?) /],
  ['Frutos secos',/^(frutos secos|nueces|nuez|almendras?)$/,/ (almendras?|nueces|nuez|pistaches?|maranon|avellanas?|pecanas?|pinones?) /],
  ['Pescado',/^(pescados?|fish)$/,/ (pescados?|atun|salmon|sardinas?|tilapia|mojarra|trucha|bacalao|anchoas?|surimi|lobina) /],
