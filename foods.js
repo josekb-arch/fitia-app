@@ -66,8 +66,13 @@ function loadFoodDB() {
     FOODB.barcodeNamesFile = m.barcodeNames || null;
     FOODB.chains = m.chains || [];
     FOODB.chainOrders = {};
+    const details = m.details ? fetch('foods/' + m.details).then(r => r.ok ? r.json() : {}).catch(() => ({})) : Promise.resolve({});
+    FOODB.detailsPromise = details;
     return Promise.all(m.shards.map(s => fetch('foods/' + s).then(r => { if (!r.ok) throw new Error('shard'); return r.json(); })));
-  }).then(parts => {
+  }).then(async parts => {
+    const det = await (FOODB.detailsPromise || Promise.resolve({}));
+    FOODB.extraPortions = new Map(Object.entries((det && det.portions) || {}));
+    FOODB.popularity = new Map(Object.entries((det && det.popularity) || {}));
     const out = [];
     parts.forEach(p => p.forEach(r => out.push(r)));
     FOODB.foods = out.map((r, i) => foodFromRow(r, FOODB.cats, i));
@@ -353,7 +358,8 @@ foodSearchSheet = function (meal) {
     }
     if (q) {
       const mine = S.customFoods.concat(S.recipes).filter(f => norm(f.n).includes(q));
-      list = mine.concat(searchFoods(raw, { limit: 80 }));
+      const mineNames = new Set(mine.map(f => f.n));
+      list = mine.concat(searchFoods(raw, { limit: 80 }).filter(f => !mineNames.has(f.n)));
       if (list.some(f => f.chain)) note = chainNotice;
       if (FOODB.state !== 'ready') note += FOODB.state === 'error' ? '<div class="small muted">La base ampliada no se pudo cargar; se muestran los alimentos básicos.</div>' : '<div class="small muted">Cargando base ampliada de alimentos…</div>';
     }
@@ -366,7 +372,11 @@ foodSearchSheet = function (meal) {
     $('#fres', sh.el).innerHTML = note + (list.length ? list.slice(0, 80).map(f => foodRow(f)).join('') : '<div class="empty">Sin resultados. Puedes crear un alimento propio en "Mis alimentos".</div>');
     drawOnline(raw, mySeq);
   };
-  $('#fq', sh.el).oninput = () => { visible = 80; draw(); };
+  let inputTimer = null;
+  $('#fq', sh.el).oninput = () => {
+    visible = 80; clearTimeout(inputTimer);
+    inputTimer = setTimeout(() => { if (sh.el.isConnected) draw(); }, $('#fq', sh.el).value ? 90 : 0);
+  };
   $('#fmeal', sh.el).onchange = (e) => CUR_MEAL = e.target.value;
   $$('.chip', sh.el).forEach(c => c.onclick = () => { $$('.chip', sh.el).forEach(x => x.classList.remove('on')); c.classList.add('on'); chain = ''; visible = 80; $('#fq', sh.el).placeholder = 'Busca: taco, Starbucks, Big Mac, pizza…'; if (c.dataset.ftab) { tab = c.dataset.ftab; cat = null; } else { cat = c.dataset.fcat; tab = 'cat'; } $('#fq', sh.el).value = ''; draw(); });
   $('#fres', sh.el).onclick = (e) => {

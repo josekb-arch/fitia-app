@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.28';
+const APP_VERSION = '2.0.29';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -485,11 +485,13 @@ function portionSheet(food, meal, editEntry, initial) {
   const units = food.chain && typeof chainServing === 'function'
     ? [['porcion', chainServing(food)]].concat(food.unknownWeight ? [] : [['g', food.liquid ? 'mililitros' : 'gramos']])
     : [['porcion', food.u + ' (' + food.g + ' g)'], ['g', 'gramos']];
-  if (!food.chain && /taza/.test(food.u)) units.push(['taza', 'tazas (' + food.g / (food.u.startsWith('1/2') ? 0.5 : 1) + ' g)']);
+  if (!food.chain && ((/^1(?:\/2)?\s+taza/.test(food.u) && !/^1\s+taza\s*$/.test(food.u)) || (editEntry && editEntry.unit === 'taza'))) units.push(['taza', 'tazas (' + food.g / (food.u.startsWith('1/2') ? 0.5 : 1) + ' g)']);
+  const commonPortions = typeof foodCommonPortions === 'function' ? foodCommonPortions(food) : [];
+  commonPortions.forEach((p, i) => units.push(['extra:' + i, p.label + ' (≈ ' + p.g + ' g)']));
   let qty = editEntry ? (editEntry.qty || 1) : 1, unit = editEntry ? (editEntry.unit || 'porcion') : 'porcion';
   if (editEntry && unit === 'g') qty = editEntry.grams;
   if (initial) { qty = initial.qty; unit = initial.unit; }
-  const gramsOf = () => unit === 'g' ? qty : unit === 'taza' ? qty * (food.g / (food.u.startsWith('1/2') ? 0.5 : 1)) : qty * food.g;
+  const gramsOf = () => unit === 'g' ? qty : unit === 'taza' ? qty * (food.g / (food.u.startsWith('1/2') ? 0.5 : 1)) : String(unit).startsWith('extra:') && commonPortions[Number(String(unit).slice(6))] ? qty * commonPortions[Number(String(unit).slice(6))].g : qty * food.g;
   const sh = openSheet(esc(food.n), '<div class="grid2"><div><label class="f">Cantidad</label><input class="inp" id="pq" type="number" inputmode="decimal" step="0.25" min="0" value="' + qty + '"></div><div><label class="f">Unidad</label><select class="inp" id="pu">' + units.map(u => '<option value="' + u[0] + '"' + (u[0] === unit ? ' selected' : '') + '>' + esc(u[1]) + '</option>').join('') + '</select></div></div>' +
     '<label class="f">Comida</label><div class="seg" id="pm">' + MEALS.map(m => '<button data-m="' + m[0] + '" class="' + (m[0] === (editEntry ? editEntry.meal : meal) ? 'on' : '') + '">' + m[1] + '</button>').join('') + '</div>' +
     '<div class="card" style="margin-top:14px" id="pcalc"></div><div class="small muted">' + (food.chain
@@ -510,7 +512,7 @@ function portionSheet(food, meal, editEntry, initial) {
   $$('#pm button', sh.el).forEach(b => b.onclick = () => { selMeal = b.dataset.m; $$('#pm button', sh.el).forEach(x => x.classList.toggle('on', x === b)); });
   $('#padd', sh.el).onclick = () => {
     const g = gramsOf(); if (g <= 0) { toast('Pon una cantidad'); return; }
-    const label = unit === 'g' ? r0(g) + (food.chain && food.liquid ? ' ml' : ' g') : unit === 'taza' ? qty + ' taza(s)' : qty + ' × ' + food.u;
+    const label = unit === 'g' ? r0(g) + (food.chain && food.liquid ? ' ml' : ' g') : unit === 'taza' ? qty + ' taza(s)' : String(unit).startsWith('extra:') && commonPortions[Number(String(unit).slice(6))] ? qty + ' × ' + commonPortions[Number(String(unit).slice(6))].label : qty + ' × ' + food.u;
     if (editEntry) { Object.assign(editEntry, entryFromFood(food, g, selMeal, label), { qty, unit, id: editEntry.id }); save(); }
     else addFoodEntry(SEL_DATE, { ...entryFromFood(food, g, selMeal, label), qty, unit });
     save(); closeAllSheets(); render(); toast(editEntry ? 'Actualizado' : 'Agregado a ' + mealName(selMeal));
