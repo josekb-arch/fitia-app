@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.20';
+const APP_VERSION = '2.0.21';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2115,6 +2115,7 @@ function drawTrain() {
     '<div class="card"><div class="between"><div class="row"><span style="font-size:30px">' + (info ? info.i : '🏋️') + '</span><div><h2 style="font-size:19px">' + esc(e.name) + '</h2><div class="small muted">' + (info ? info.m + ' · ' + info.e : 'Ejercicio personalizado') + (e.group ? ' · <span class="tag">' + esc(e.group) + '</span>' : '') + '</div></div></div>' + (info ? '<button class="icon-btn" data-act="ex-detail" data-n="' + esc(e.name) + '">ℹ️</button>' : '') + '</div>' +
     (pr ? '<div class="small muted" style="margin-top:6px">🏆 Récord: ' + esc(prText(pr)) + '</div>' : '') +
     (window.FitIAStrength ? FitIAStrength.trainHtml(e) : '') +
+    (window.FitIAGymCalc && e.type === 'reps' ? '<button type="button" class="btn sm block" data-gc-train style="margin-bottom:12px">🧮 Calcular discos y calentamiento</button>' : '') +
     (window.FitIAWater ? FitIAWater.widget('train') : '') +
     typeSelect(e.type) +
     '<div>' + e.sets.map((s, i) => '<div class="train-set ' + (s.done ? 'done' : '') + '" data-s="' + i + '"><div class="between"><b>' + (e.type === 'rounds' ? 'Round ' : 'Serie ') + (i + 1) + '</b><div class="row" style="gap:6px">' +
