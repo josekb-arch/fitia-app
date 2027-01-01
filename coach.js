@@ -263,6 +263,7 @@ function cxFirst(names, cfg, used) {
   return null;
 }
 function cxWorkSec(e) {
+  if (e.type === 'reps' && positive(e.repSec)) return positive(e.repSec);
   if (e.type === 'time' || e.type === 'rounds') return positive(e.time) || 30;
   if (e.type === 'distance') return positive(e.time) || (positive(e.dist) / 1000 * 600) || 60;
   const m = String(e.reps || '').match(/\d+(\.\d+)?/g);
@@ -1200,7 +1201,7 @@ function cxAssemble(cfg, parts, source) {
   return r;
 }
 function cxPhaseText(list) {
-  return (list || []).map(e => e.name + ' ' + (e.sets > 1 ? e.sets + ' × ' : '') + fmtDur(e.time)).join(' · ');
+  return (list || []).map(e => e.name + ' ' + (e.sets > 1 ? e.sets + ' × ' : '') + (e.type==='reps'?e.reps+' reps':fmtDur(e.time))).join(' · ');
 }
 function cxRefresh(r) {
   (r.exercises || []).concat(r.finisherItems || []).forEach(e => { if ((e.type === 'time' || e.type === 'rounds') && e.time) e.timeUnit = e.time >= 60 && e.time % 60 === 0 ? 'min' : 's'; });
@@ -1279,13 +1280,14 @@ async function cxGenerate(cfg, opts = {}) {
       return e && (['Movilidad','Cardio'].includes(e.m)||e.t==='caminar'||cfg.focus.some(f=>FitIAParts.matches(e,f))||(cfg.focus.includes('box')&&e.m==='Boxeo'));
     })))] : originalAllowed;
     const system = SAFETY_SYS + ' Eres entrenador. Crea UNA sesión en español de México. ' + MB_PROMPT +
-      'Usa como máximo una variante de cada movimiento base en sesiones de menos de 60 minutos y dos en sesiones largas. Respeta equipo, lesiones, nivel e intensidad. Incluye las categorías elegidas y caminata. Los tiempos incluyen descansos y transiciones. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7 y nada extremo. Formato: {"nombre":"...","bloques":[{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto"]}]}';
+      'Usa exactamente una variante como máximo de cada movimiento base en cualquier sesión. Respeta equipo, lesiones, nivel e intensidad. Incluye las categorías elegidas y caminata. Los tiempos incluyen descansos y transiciones. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7 y nada extremo. Formato: {"nombre":"...","bloques":[{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto"]}]}';
+    const promptHistory=v5History();
     const user = JSON.stringify({
       minutosTotales: cfg.minutes, segundosTotales: cfg.minutes * 60,
       numeroDeBloques: mbCount(cfg.minutes), estructuraBloques: mbPromptBlocks(cfg),
       limites: { seriesMaximas: cxSafe() ? 4 : 5, rpeMaximo: cxRpeCap(cfg), segundosMaximosRound: cxSafe() ? 120 : 180 },
       queEntrenar: cfg.focus.map(f=>window.FitIAParts?FitIAParts.label(f):f), equipo: cfg.equip.length ? cfg.equip : ['peso corporal'], nivel: cxLevel(cfg), objetivo: lbl(CX_GOALS, cfg.goal),
-      intensidad: cfg.intensity, lesionesOZonasAEvitar: cfg.injuries, diasPorSemana: cfg.days, edad: num(S.profile.age) || 'desconocida', ejerciciosPermitidos: allowed
+      intensidad: cfg.intensity, lesionesOZonasAEvitar: cfg.injuries, diasPorSemana: cfg.days, edad: num(S.profile.age) || 'desconocida', ejerciciosPermitidos: allowed.filter(x=>!v5Recent(promptHistory,x.split(' | ')[0])), ejerciciosRecientes:v5MemoryReport()
     });
     let timer;
     const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), 45000); });
@@ -1678,17 +1680,20 @@ function mbTemplate(input) {
   });
   return {cfg,kind,blocks};
 }
-const MB_PROMPT = 'Cuando un bloque indique parteDelCuerpo, usa solo ejercicios de esa parte. Divide la sesión en muchos bloques variados. Devuelve SOLO JSON compacto con el campo bloques: [{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto","nombre exacto"]}]. Respeta los id, nombres, orden y ejercicios por bloque de la estructura indicada. Los minutos son enteros y deben sumar exactamente el tiempo total, incluidos calentamiento y enfriamiento. Usa únicamente nombres exactos de ejercicios permitidos y no repitas variantes del mismo movimiento. ';
+const MB_PROMPT = 'Cuando un bloque indique parteDelCuerpo, usa solo ejercicios de esa parte. Divide la sesión en muchos bloques variados. Devuelve SOLO JSON compacto con el campo bloques: [{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto","nombre exacto"]}]. Respeta los id, nombres, orden y ejercicios por bloque de la estructura indicada. Los minutos son enteros y deben sumar exactamente el tiempo total, incluidos calentamiento y enfriamiento. Usa únicamente nombres exactos de ejercicios permitidos y no repitas variantes del mismo movimiento. Nunca repitas un ejercicio ni el mismo movimiento base dentro de una rutina. Evita los ejercicios recientes indicados. Fuerza, calistenia y pesas se prescriben en series por repeticiones (por ejemplo 4 × 10-12 reps, descanso 60-90 s, RPE moderado); usa tiempo solo para planchas e isométricos, cardio, caminata, rounds de box, HIIT, movilidad y estiramientos. Calcula 3-4 segundos por repetición más descansos y ajusta series y ejercicios para llenar cada bloque. Los elementos de ejercicios pueden ser nombres exactos u objetos {nombre,series,reps,descanso,rpe}. ';
 function mbPromptBlocks(input) {
   return mbTemplate(input).blocks.map(b => ({id:b.id,nombre:plain(b.title),minutos:b.min,numeroEjercicios:b.count,...(b.targeted&&b.focus?{parteDelCuerpo:FitIAParts.label(b.focus)}:{ })}));
 }
-function mbFam(name) { return window.FitIALib ? FitIALib.family(name) : norm(String(name)); }
+function mbFam(name) { return v5Family(name); }
 function mbResolve(x) {
   const name = typeof x === 'string' ? x : x && typeof x === 'object' ? (x.nombre || x.name) : '';
   if (!name) return null;
   return window.FitIALib ? FitIALib.resolve(String(name)) : exByName(String(name));
 }
 function mbSetTime(e, total, cfg) {
+  cfg=cfg||cxNormCfg({});
+  delete e.repSec;delete e.restRange;delete e.loadHint;
+  if(v5IsReps(e))return v5SetReps(e,total,cfg);
   const lib = cxByName(e.name) || {};
   const type = e.mbType || 'a';
   total = Math.max(1,Math.round(total));
@@ -1732,16 +1737,218 @@ function mbWalkList(cfg) {
   if(!names.length)names=mbPool(cfg).caminar.slice();
   return names;
 }
+
+/* ---------- FitIA v2.0.5: repeticiones e historial de ejercicios ---------- */
+let V5_SAVE_TIMER=null;
+const V5_CONTEXT=new WeakMap();
+const V5_FAM=new Map();
+function v5Family(name){
+ const n=String(name||'');
+ const lib=cxByName(n);
+ const f=window.FitIALib?FitIALib.family(n):norm(n);
+ if(!lib)return f;
+ const t=mbType(lib);
+ // Las caminatas distintas son sesiones de cardio diferentes.
+ if(t==='caminar')return 'caminata '+norm((lib.base||lib.n).replace(/\s*\([^)]*\)/g,'')).trim();
+ return f.replace(/\s+sin carga$/,'').replace(/^elevaciones\b/,'elevacion').trim();
+}
+function v5Parts(lib){
+ if(!lib)return [];
+ const p=window.FitIAParts?FitIAParts.tags(lib):[];
+ return p.length?p:[lib.m||''];
+}
+function v5Date(d){
+ if(!d)return 0;
+ const t=new Date(String(d)+'T12:00:00').getTime();
+ return Number.isFinite(t)?t:0;
+}
+function v5History(excludeId){
+ const now=Date.now(),week=7*86400000;
+ const records=(Array.isArray(S.exerciseHistory)?S.exerciseHistory:[]).filter(h=>h&&Array.isArray(h.n)).slice();
+ const ids=new Set(records.map(h=>h.id));
+ const workouts=(S.workouts||[]).slice(-30);
+ workouts.forEach((w,i)=>{
+   if(!w)return;
+   const at=v5Date(w.d);
+   if(!at)return;
+   if(w.routineId&&ids.has(w.routineId))return;
+   records.push({id:w.routineId||('w'+i),at,n:(w.exercises||[]).map(e=>e.name).filter(Boolean)});
+ });
+ records.sort((a,b)=>b.at-a.at);
+ const names=new Set(),fams=new Map(),last=new Set();
+ const counts=new Map();
+ let first=true;
+ for(const h of records){
+   if(excludeId&&h.id===excludeId)continue;
+   const recent=now-h.at<=week;
+   const seen=new Set();
+   const allowedParts=new Set();
+   const entries=h.n.map(n=>{
+     const lib=cxByName(n);
+     return {n,parts:v5Parts(lib)};
+   });
+   entries.forEach(x=>x.parts.forEach(p=>seen.add(p)));
+   seen.forEach(p=>{const c=(counts.get(p)||0)+1;counts.set(p,c);if(c<=3)allowedParts.add(p);});
+   for(const x of entries){
+     if(!recent&&!x.parts.some(p=>allowedParts.has(p)))continue;
+     names.add(norm(x.n));
+     const f=v5Family(x.n);
+     fams.set(f,Math.max(fams.get(f)||0,h.at));
+     if(first)last.add(f);
+   }
+   first=false;
+   if(!recent&&counts.size&&records.indexOf(h)>60)break;
+ }
+ return {names,fams,last};
+}
+function v5Recent(h,n){
+ return !!h&&(h.names.has(norm(n))||h.fams.has(v5Family(n)));
+}
+function v5Remember(r){
+ if(!Array.isArray(S.exerciseHistory))S.exerciseHistory=[];
+ const all=mbAll(r).filter(Boolean);
+ S.exerciseHistory.push({id:r.id,at:Date.now(),n:all.map(e=>e.name)});
+ const cutoff=Date.now()-7*86400000;
+ // Conserva la semana y suficientes sesiones para recuperar las tres últimas de cada zona.
+ let h=S.exerciseHistory;
+ if(h.length>80){
+   const old=h.filter(x=>x.at<cutoff);
+   const keepOld=new Set(old.slice(-30));
+   h=h.filter(x=>x.at>=cutoff||keepOld.has(x));
+ }
+ // Limita el tamaño de las generaciones repetidas conservando las más recientes.
+ if(h.length>120)h=h.slice(-120);
+ S.exerciseHistory=h;
+ clearTimeout(V5_SAVE_TIMER);
+ V5_SAVE_TIMER=setTimeout(()=>{V5_SAVE_TIMER=null;save();},600);
+}
+function v5IsReps(e){
+ const lib=cxByName(e.name)||{};
+ const t=lib.n?mbType(lib):'fuerza';
+ const b=e.mbType||'a';
+ if(lib.m==='Boxeo'||['box','hiit','cardio','caminar','movilidad','estiramiento'].includes(t))return false;
+ if(['warm','cool','mob','walk','cardio','box','hiit'].includes(b))return false;
+ if(lib.grp)return false;
+ const n=norm((lib.base||lib.n||e.name||''));
+ const dynamic=/con (rotacion|toque|movimiento)|plancha.* (a|con) .*|plank jacks|dinamica/i.test(n);
+ if(/isometr|sostenid|sostén|sosten |hollow.*hold|wall sit|sentadilla en pared|l-sit|l sit|agarre de pinza|vacio abdominal/.test(n))return false;
+ if(/^plancha/.test(n)||/plancha (lateral|frontal)/.test(n)){
+   return /plancha.* (con toque|con remo|con elevacion|dinamica)|plancha a lagartija|plancha y /.test(n);
+ }
+ if(/hollow hold|^hollow$/.test(n))return false;
+ if(/^(caminar|caminata|carrera|trote|bicicleta estatica|natacion|saltar la cuerda)/.test(n))return false;
+ return ['fuerza','calistenia'].includes(t);
+}
+let V5_WEIGHTS=null,V5_WEIGHT_KEY='';
+function v5Weight(lib){
+ const ws=S.workouts||[];
+ const key=ws.length+'|'+(ws.length?(ws[ws.length-1].d||''):'')+'|'+(ws.length?(ws[ws.length-1].t||''):'');
+ if(!V5_WEIGHTS||key!==V5_WEIGHT_KEY){
+   V5_WEIGHTS=new Map();V5_WEIGHT_KEY=key;
+   ws.slice().sort((a,b)=>String(a.d||'').localeCompare(String(b.d||''))).forEach(w=>(w.exercises||[]).forEach(x=>{
+     (x.sets||[]).forEach(s=>{if(s.done&&positive(s.kg)>0)V5_WEIGHTS.set(x.name,positive(s.kg));});
+   }));
+ }
+ return V5_WEIGHTS.get(lib.n)||0;
+}
+function v5SetReps(e,total,cfg){
+ const lib=cxByName(e.name)||{};
+ const type=e.mbType||'a';
+ total=Math.max(1,Math.round(total));
+ const isolation=['Brazos','Hombros','Core'].includes(lib.m)||/elevacion|apertura|curl|extension|aduccion|abduccion|talones|pantorrilla|rotacion externa/.test(norm(lib.n));
+ let lo=10,hi=12;
+ if(type==='act'){lo=8;hi=10;}
+ else if(cfg.goal==='resistencia'&&isolation){lo=12;hi=15;}
+ else if(isolation){lo=12;hi=15;}
+ else if(cfg.goal==='musculo'&&!cxBeginner(cfg)){lo=8;hi=10;}
+ if(lib.m==='Core'||/cuello|cervical|menton/.test(norm(lib.n))){lo=10;hi=12;}
+ const pace=/lento|descenso/.test(norm(lib.n))?4:3.5;
+ const side=/unilateral|a una mano|a una pierna|lado izquierdo|comenzando por el lado derecho/.test(norm(lib.n||e.name));
+ const multiplier=side?2:1;
+ const circuit=type==='super'||type==='circuit';
+ const preferred=type==='act'?30:circuit?60:isolation?60:75;
+ const maxSets=type==='act'?2:(cxSafe()?4:5);
+ const options=(type==='act'?[[8,10]]:[[lo,hi],[10,12],[8,10],[12,15]]).filter((x,i,arr)=>arr.findIndex(y=>y[0]===x[0])===i);
+ let choice=null;
+ options.forEach((o,oi)=>{
+   const work=Math.round((o[0]+o[1])/2*pace*multiplier);
+   for(let n=1;n<=maxSets;n++){
+     const rests=n-1;
+     const minRest=type==='act'?30:60;
+     const minimum=n*work+rests*minRest+10;
+     const ideal=n*work+rests*preferred+10;
+     let score=Math.abs(ideal-total)+oi*12;
+     if(type!=='act'){
+       if(n<3)score+=(3-n)*450;
+       if(n===5)score+=100;
+     }
+     if(minimum>total)score+=2000+(minimum-total)*10;
+     if(!choice||score<choice.score)choice={score,n,o,work};
+   }
+ });
+ let sets=choice.n,work=choice.work,rest=0,transition=0;
+ lo=choice.o[0];hi=choice.o[1];
+ if(type!=='act'&&sets<3&&total>=90){
+   const target=total>=150?3:2;
+   const per=Math.floor((total-10-(target-1)*45)/target);
+   const reps=Math.floor(per/(3*multiplier));
+   if(reps>=6){
+     sets=target;lo=Math.min(8,reps-1);hi=Math.min(10,reps);
+     work=Math.min(per,Math.round((lo+hi)/2*3*multiplier));
+   }
+ }
+ if(work+10>total){
+   sets=1;
+   lo=Math.max(1,Math.floor((total-Math.min(10,total-1))/(4*multiplier)));
+   hi=lo;
+   work=Math.max(1,Math.min(total,Math.round(lo*pace*multiplier)));
+ }
+ if(sets===1){
+   transition=total-work;
+ }else{
+   const available=total-sets*work;
+   rest=Math.floor((available-10)/(sets-1));
+   rest=clamp(rest,0,type==='act'?45:90);
+   transition=total-sets*work-(sets-1)*rest;
+ }
+ e.type='reps';e.sets=sets;e.reps=lo===hi?String(lo):lo+'-'+hi;
+ e.secPerRep=pace*multiplier;
+ // Guarda el tiempo exacto por serie para evitar diferencias por redondeo.
+ e.repSec=work;
+ e.time=0;e.rest=rest;e.transition=transition;
+ e.restRange=rest>=60&&rest<90?'60-90 s':rest>0?fmtDur(rest):'';
+ delete e.dist;delete e.interval;delete e.continuous;delete e.baseNote;delete e.timeUnit;delete e.repHint;
+ const kg=v5Weight(lib);
+ e.kg=kg||0;
+ const weighted=window.FitIALib?FitIALib.reqOf(lib).some(k=>!['banca','step','trx','dominadas','rodillo','foam','cinturon'].includes(k)):!!(lib.e&&lib.e!=='Peso corporal');
+ e.loadHint=kg?'Peso sugerido: '+kg+' kg, según tu último registro':weighted?(cfg.intensity==='suave'?'Carga ligera; deja al menos 3 repeticiones en reserva':'Elige una carga con la que te queden 2-3 repeticiones en reserva'):'Peso corporal; controla cada repetición';
+ e.rpe=e.rpe!=null?Math.min(num(e.rpe,cxBaseRpe(cfg)),cxRpeCap(cfg)):cxBaseRpe(cfg);
+ e.mbNote=type==='act'?'Activa los músculos con repeticiones suaves.':'Haz cada repetición con control, en unos 3-4 segundos, y detente antes de perder la técnica.';
+ e.notes=e.mbNote;
+ e.rx=5;
+ return e;
+}
+function v5HistoryCache(){return v5History();}
+function v5MemoryReport(){
+ const h=v5History();
+ return [...h.names].slice(-60);
+}
+
 function mbBuild(input, ai = null, opts = {}) {
   const tpl=mbTemplate(input), cfg=tpl.cfg, kind=tpl.kind;
   const pool=mbPool(cfg), blocks=tpl.blocks;
   const walks=mbWalkList(cfg);
   const L=window.FitIALib;
-  const max=L?L.maxFamily(cfg.minutes):1;
+  const max=1;
   const names=new Set(), fams=new Map();
   const week=opts.week || new Map();
-  const free=e=>!names.has(e.n) && (fams.get(mbFam(e.n))||0)<max;
-  const take=e=>{names.add(e.n);const f=mbFam(e.n);fams.set(f,(fams.get(f)||0)+1);week.set(f,(week.get(f)||0)+1);};
+  if(!week.v5fams){week.v5fams=new Set();week.v5names=new Set();}
+  const history=v5History();
+  let relaxed=0;
+  const unique=e=>!!e&&!names.has(e.n)&&!fams.has(mbFam(e.n));
+  const recent=e=>v5Recent(history,e.n)||week.v5fams.has(mbFam(e.n))||week.v5names.has(norm(e.n));
+  const free=e=>unique(e)&&(relaxed===2?!history.last.has(mbFam(e.n))||relaxed===3:relaxed===3?true:relaxed===1?(!history.names.has(norm(e.n))&&!week.v5names.has(norm(e.n))):!recent(e));
+  const take=e=>{if(!e)return;names.add(e.n);const f=mbFam(e.n);fams.set(f,(fams.get(f)||0)+1);week.set(f,(week.get(f)||0)+1);week.v5fams.add(f);week.v5names.add(norm(e.n));};
   const strength=pool.fuerza.concat(pool.calistenia);
   const gentle=cfg.intensity==='suave' || cxGentle(cfg);
   const low=e=>!/salto|saltar|jump|burpee|tuck|sprint|pliométr|tabata/i.test(e.n);
@@ -1847,8 +2054,24 @@ function mbBuild(input, ai = null, opts = {}) {
     blocks.forEach((b,i)=>b.min=mins[i]);
   }
 
+  if(cfg.minutes>=30){
+    const strengthTypes=['a','b','c','super','circuit','core'];
+    for(const b of blocks){
+      if(!strengthTypes.includes(b.type)||b.min>=5)continue;
+      while(b.min<5){
+        const donors=blocks.slice(1,-1).filter(d=>d!==b&&(strengthTypes.includes(d.type)?d.min>=7:d.type==='act'?d.min>=2:d.min>=3));
+        donors.sort((x,y)=>{
+          const px=strengthTypes.includes(x.type)?x.min-6:x.min;
+          const py=strengthTypes.includes(y.type)?y.min-6:y.min;
+          return py-px;
+        });
+        if(!donors.length)break;
+        donors[0].min--;b.min++;
+      }
+    }
+  }
   const chosen=new Map(blocks.map(b=>[b.id,[]]));
-  const assign=(b,e)=>{chosen.get(b.id).push(e);take(e);};
+  const assign=(b,e)=>{if(!e)return;chosen.get(b.id).push(e);take(e);};
 
   // Primero las elecciones de IA para el bloque correspondiente.
   for(const b of blocks) for(const e of proposed.get(b.id)||[]) {
@@ -1862,11 +2085,22 @@ function mbBuild(input, ai = null, opts = {}) {
   }
 
   function pick(b, list, required) {
-    let c=list.filter(free);
-    const unused=c.filter(e=>!fams.has(mbFam(e.n)));
-    if(unused.length)c=unused;
-    if(!c.length && required)c=list.filter(e=>!names.has(e.n));
-    if(!c.length && required && b.type==='walk')c=list.slice();
+    let c=[];
+    if(list.length>1000){
+      const attempt=[];
+      for(let k=0;k<360&&attempt.length<180;k++){
+        const e=list[Math.floor(Math.random()*list.length)];
+        if(free(e))attempt.push(e);
+      }
+      if(attempt.length>=45)c=attempt;
+    }
+    if(!c.length)c=list.filter(free);
+    if(!c.length){
+      for(let level=1;level<=3&&!c.length;level++){
+        relaxed=level;c=list.filter(free);
+      }
+      relaxed=0;
+    }
     if(!c.length)return null;
     const current=chosen.get(b.id);
     const sample=c.length>180?Array.from({length:180},()=>c[Math.floor(Math.random()*c.length)]):c;
@@ -1878,7 +2112,11 @@ function mbBuild(input, ai = null, opts = {}) {
       else if(e.n.includes('('))s-=.6;
       if(/del lado (derecho|izquierdo)|durante \d+ segundos/i.test(e.n))s-=1.2;
       if(!e.xl)s+=.55;
+      if(/unilateral|a una mano|a una pierna|lado izquierdo|comenzando por el lado derecho/.test(norm(e.n)))s-=2.5;
       s-=(week.get(mbFam(e.n))||0)*.45;
+      if(history.names.has(norm(e.n)))s-=20;
+      else if(history.fams.has(mbFam(e.n)))s-=6;
+      if(e.img)s+=.65;
       if(current.some(x=>x.m===e.m)&&['a','b','c','super','circuit'].includes(b.type)&&!b.focus)s-=1;
       if(b.type==='box') {
         const bag=L&&L.reqOf(e).includes('costal');
@@ -1907,11 +2145,11 @@ function mbBuild(input, ai = null, opts = {}) {
         let same=candidates(b).slice();
         for(const f of cfg.focus)same=same.concat(mbPartsAvailable(cfg,f));
         same=[...new Set(same)];
-        if(same.length)e=pick(b,same,true)||same.find(x=>!names.has(x.n))||same[0];
+        if(same.length)e=pick(b,same,true);
       }
       if(!e && round===0) {
         const fallback=pool.movilidad.concat(strength,pool.caminar,pool.cardio);
-        e=pick(b,fallback,true) || fallback[0] || cxByName('Caminar');
+        e=pick(b,fallback,true) || EXERCISES.find(x=>cxUsable(x,cfg)&&(!L||L.safeFor(x,cfg))&&unique(x));
       }
       if(e)assign(b,e);
     }
@@ -1921,6 +2159,26 @@ function mbBuild(input, ai = null, opts = {}) {
   for(const b of blocks) {
     const list=chosen.get(b.id);
     const total=b.min*60;
+    const isRep=lib=>v5IsReps({name:lib.n,mbType:b.type});
+    if(['a','b','c','super','circuit','core','act'].includes(b.type)&&list.some(isRep)){
+      const desired=b.type==='act'?Math.max(1,Math.round(total/120)):Math.max(1,Math.floor(total/300));
+      while(list.length>desired)list.pop();
+      while(list.length<desired){
+        let c=candidates(b).filter(x=>isRep(x)&&unique(x)&&!recent(x));
+        let e=c.length?pick(b,c,false):null;
+        if(!e){
+          c=candidates(b).filter(x=>unique(x)&&!recent(x));
+          e=c.length?pick(b,c,false):null;
+        }
+        if(!e)e=pick(b,candidates(b),false);
+        if(!e)e=pick(b,strength,false);
+        if(!e)break;
+        assign(b,e);
+      }
+    }
+    if(list.length===1&&['super','circuit'].includes(b.type)){
+      b.title=String(b.title).replace(/^(🔁 Superserie|🔄 Circuito)( complementario)?/,'💪 Fuerza');
+    }
     let used=0;
     b.items=list.map((lib,i)=>{
       const sec=i===list.length-1?total-used:Math.floor(total/list.length);
@@ -1928,7 +2186,7 @@ function mbBuild(input, ai = null, opts = {}) {
       const focus=b.type==='walk'?'caminar':b.type==='box'?'box':b.type==='hiit'?'hiit':['mob','warm','cool'].includes(b.type)?'movilidad':b.type==='cardio'?'aire':(b.focus||'full');
       let note='';
       if(['a','b','c','super','circuit','core'].includes(b.type)) {
-        note=/plancha|isométr|sostenid|hollow|sentadilla en pared/i.test(lib.n)?'Mantén una postura controlada y respira.':'Haz repeticiones controladas durante el tiempo indicado; detente antes de perder la técnica.';
+        note=/plancha|isométr|sostenid|hollow|sentadilla en pared/i.test(lib.n)?'Mantén una postura controlada y respira.':'Haz repeticiones controladas; detente antes de perder la técnica.';
         if(b.type==='super')note='Superserie de ritmo moderado. '+note;
       } else if(b.type==='box')note='Box técnico, sin sparring. Mantén la guardia.';
       else if(b.type==='hiit')note='Intervalos a intensidad controlada; recupera durante los descansos.';
@@ -1946,8 +2204,10 @@ function mbBuild(input, ai = null, opts = {}) {
   const first=blocks[0].items[0];
   if(first && first.sets===1 && first.transition) { first.time+=first.transition; first.transition=0; first.timeUnit=first.time%60===0?'min':'s'; }
   const r=cxAssemble(cfg,{kind,warmupItems:blocks[0].items,exercises:blocks.slice(1,-1).flatMap(b=>b.items),finisherItems:[],cooldownItems:blocks[blocks.length-1].items},ai?'ai':'local');
-  r.multi=1;r.timing=2;r.targetMin=cfg.minutes;
+  r.multi=1;r.timing=2;r.targetMin=cfg.minutes;r.rx=5;
   if(ai&&typeof ai.nombre==='string'&&ai.nombre.trim())r.name=ai.nombre.trim().slice(0,80);
+  V5_CONTEXT.set(r,{history,week});
+  v5Remember(r);
   return cxRefresh(r);
 }
 function mbBlocks(r) {
@@ -2021,7 +2281,7 @@ function mbRefit(r,cfg) {
 function mbDay(r,title) {
   const blocks=mbBlocks(r);
   const exercises=blocks.flatMap((b,bi)=>b.entries.map(({e})=>({
-    nombre:e.name,series:e.sets,reps:fmtDur(e.time),descanso:e.rest,grupo:(bi+1)+'. '+plain(b.title),
+    nombre:e.name,series:e.sets,reps:e.type==='reps'?e.reps+' reps':fmtDur(e.time),descanso:e.rest,grupo:(bi+1)+'. '+plain(b.title),
     bloque:bi+1
   })));
   return {nombre:title,calentamiento:'',enfriamiento:'',minutos:r.estMin,rutina:r,ejercicios:exercises};
@@ -2033,7 +2293,7 @@ function mbPlanDayHtml(d) {
   const blocks=mbBlocks(r);
   return '<details class="card" style="padding:12px" data-plan-day="'+esc(r.id)+'"><summary style="cursor:pointer"><b>'+esc(d.nombre)+'</b><div class="small muted">'+blocks.length+' bloques · '+esc(mbDur(cxSessionSeconds(r)))+'</div></summary>'+
     blocks.map((b,i)=>'<div style="margin-top:12px" data-plan-block="'+i+'"><b>'+esc((i+1)+'. '+b.title)+' · '+esc(mbDur(b.sec))+'</b><div class="list">'+
-      b.entries.map(({e,i:ei,part})=>'<div class="item">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+cxPresc(e)+(e.rest?' · descanso '+esc(fmtDur(e.rest)):'')+'</span>'+cxHowHtml(e.name)+'</div>'+
+      b.entries.map(({e,i:ei,part})=>'<div class="item">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+cxPresc(e)+(e.rest&&e.rx!==5?' · descanso '+esc(fmtDur(e.rest)):e.rest&&e.type!=='reps'?' · descanso '+esc(fmtDur(e.rest)):'')+(e.loadHint?' · '+esc(e.loadHint):'')+'</span>'+cxHowHtml(e.name)+'</div>'+
       '<button type="button" class="btn sm" data-plan-swap="'+esc(r.id)+'" data-part="'+part+'" data-index="'+ei+'" aria-label="Cambiar ejercicio">↻ Cambiar</button></div>').join('')+
       '</div></div>').join('')+'</details>';
 }
@@ -2107,6 +2367,7 @@ function mbNote(lib, type) {
   return 'Haz repeticiones controladas durante el tiempo indicado; detente antes de perder la técnica.';
 }
 function mbSetHint(e) {
+  if(e.type==='reps'&&e.rx===5){delete e.repHint;return;}
   const lib = cxByName(e.name);
   delete e.repHint;
   if (!lib || !['a','b','c','super','circuit','core','act'].includes(e.mbType)) return;
@@ -2128,6 +2389,21 @@ function mbEnsure(r) {
   if (!r || typeof r !== 'object') return r;
   if (!Array.isArray(r.exercises)) r.exercises = [];
   if (r.multi) {
+    if(r.rx!==5&&!(typeof TRAIN!=='undefined'&&TRAIN&&TRAIN.cx&&TRAIN.cx.source===r)){
+      const cfg=cxNormCfg(r.cfg||{});
+      let pending=false;
+      mbAll(r).forEach(e=>{
+        if(!e||e.rx===5)return;
+        if(!cxByName(e.name)){pending=true;return;}
+        if(v5IsReps(e)){
+          const total=cxExSec(e);
+          const kg=positive(e.kg);
+          mbSetTime(e,total,cfg);
+          if(kg)e.kg=kg;
+        }else e.rx=5;
+      });
+      if(!pending){r.rx=5;cxRefresh(r);}
+    }
     let next = Math.max(0, ...mbAll(r).map(e => Number(e.mb) || 0)) + 1;
     ['warmupItems','exercises','finisherItems','cooldownItems'].forEach(k => {
       if (!Array.isArray(r[k])) r[k] = [];
@@ -2240,7 +2516,7 @@ function mbEnsure(r) {
       mbSetHint(e);
     });
   });
-  r.cx = 1; r.quick = true; r.multi = 1; r.timing = 2; r.migratedBlocks = 1;
+  r.cx = 1; r.quick = true; r.multi = 1; r.timing = 2; r.migratedBlocks = 1; r.rx=5;
   r.id = r.id || uid();
   r.cfg = cfg;
   r.targetMin = minutes;
@@ -2287,7 +2563,7 @@ function mbEnsurePlan(plan) {
   return plan;
 }
 
-function mbChoices(r, block, i) {
+function mbChoices0(r, block, i) {
   mbEnsure(r);
   const list = mbGetList(r, block), old = list[i];
   if (!old) return [];
@@ -2331,6 +2607,43 @@ function mbChoices(r, block, i) {
   }
   return out;
 }
+function mbChoices(r,block,i){
+  const list=mbGetList(r,block),old=list[i];
+  if(!old)return [];
+  const hist=v5History(r.id);
+  const others=mbAll(r).filter(e=>e!==old);
+  const usedNames=new Set(others.map(e=>norm(e.name)));
+  const usedFams=new Set(others.map(e=>mbFam(e.name)));
+  usedFams.add(mbFam(old.name));
+  usedNames.add(norm(old.name));
+  const valid=e=>e&&!usedNames.has(norm(e.n))&&!usedFams.has(mbFam(e.n))&&!v5Recent(hist,e.n);
+  const base=mbChoices0(r,block,i).filter(valid);
+  if(base.length>=6)return base;
+  const cfg=cxNormCfg(r.cfg||{}),p=mbPool(cfg),lib=cxByName(old.name)||{};
+  let extra=[];
+  if(block==='warm')extra=p.movilidad;
+  else if(block==='cool')extra=p.estiramiento.concat(p.movilidad);
+  else if(old.mbType==='walk')extra=mbWalkList(cfg);
+  else if(old.mbType==='cardio')extra=p.cardio;
+  else if(old.mbType==='box')extra=p.box;
+  else if(old.mbType==='hiit')extra=p.hiit;
+  else if(old.mbType==='mob')extra=p.movilidad.concat(p.estiramiento);
+  else if(window.FitIAParts&&old.focus&&FitIAParts.isDetail(old.focus))extra=mbPartsAvailable(cfg,old.focus);
+  else extra=p.fuerza.concat(p.calistenia).filter(e=>e.m===lib.m);
+  const forbidden=cfg.wkWeekly&&typeof wkRoutineNeighborMuscles==='function'?wkRoutineNeighborMuscles(r):new Set();
+  const seen=new Set(base.map(e=>mbFam(e.n)));
+  const shuffled=extra.length>400?Array.from({length:400},()=>extra[Math.floor(Math.random()*extra.length)]):extra;
+  for(const e of shuffled){
+    if(!valid(e)||seen.has(mbFam(e.n)))continue;
+    if(cfg.wkWeekly&&(!wkAllowed(e,cfg)||wkLibGroups(e,old,block).some(g=>forbidden.has(g))))continue;
+    base.push(e);seen.add(mbFam(e.n));
+    if(base.length>=12)break;
+  }
+  if(base.length)return base;
+  // Si se agotaron las opciones, permite movimientos anteriores distintos de la última sesión,
+  // pero nunca el mismo ejercicio reciente ni un movimiento ya presente.
+  return extra.filter(e=>!usedNames.has(norm(e.n))&&!usedFams.has(mbFam(e.n))&&!hist.names.has(norm(e.n))&&!hist.last.has(mbFam(e.n))&&(!cfg.wkWeekly||(wkAllowed(e,cfg)&&!wkLibGroups(e,old,block).some(g=>forbidden.has(g))))).slice(0,12);
+}
 function mbReplace(r, block, i, name) {
   if (!r) return false;
   mbEnsure(r);
@@ -2341,7 +2654,7 @@ function mbReplace(r, block, i, name) {
   // También acepta una alternativa válida elegida antes de volver a ordenar las opciones.
   if (!pick && name && name !== old.name) {
     const e = cxByName(name), cfg = cxNormCfg(r.cfg || {});
-    if (e && cxUsable(e,cfg) && !mbAll(r).some(x => x.name === name)) {
+    if (e && cxUsable(e,cfg) && !v5Recent(v5History(r.id),e.n) && !mbAll(r).some(x => x.name === name || mbFam(x.name)===mbFam(e.n))) {
       const sameMuscle = e.m === (cxByName(old.name) || {}).m;
       const samePart = window.FitIAParts && old.focus && FitIAParts.isDetail(old.focus) && FitIAParts.matches(e,old.focus);
       const edge = (block === 'warm' || block === 'cool') && ['movilidad','estiramiento','caminar','cardio'].includes(mbType(e));
@@ -2360,6 +2673,8 @@ function mbReplace(r, block, i, name) {
   mbSetTime(n,total,cfg);
   mbSetHint(n);
   list[i]=n;
+  const hist=(S.exerciseHistory||[]).find(h=>h.id===r.id);
+  if(hist)hist.n=[...new Set(hist.n.concat(n.name))];
   cxRefresh(r);
   return true;
 }
@@ -2505,7 +2820,7 @@ function mbTrainSwap(t,x,after,cancelled) {
       replacement={...copyData(n),srcKey:x.srcKey,mbLabel:x.mbLabel};
     }else{
       replacement=trainingExercise(n);
-      Object.assign(replacement,{cxCoach:true,cxWork:cxWorkSec(n),transition:positive(n.transition),cxFinal:part==='final',srcKey:x.srcKey,mbLabel:x.mbLabel});
+      Object.assign(replacement,{loadHint:n.loadHint||'',secPerRep:n.secPerRep||0,cxCoach:true,cxWork:cxWorkSec(n),transition:positive(n.transition),cxFinal:part==='final',srcKey:x.srcKey,mbLabel:x.mbLabel});
       if(started){
         (x.sets||[]).forEach((z,j)=>{if(z.done && replacement.sets[j])replacement.sets[j]={...z,done:true};});
         // Mantener la identidad de las series usadas por la guía en curso.
@@ -2568,7 +2883,8 @@ function mbSwapOptions(r, block, i) {
     const all=(r.warmupItems||[]).concat(r.exercises||[],r.finisherItems||[],r.cooldownItems||[]);
     const names=new Set(all.map(e=>e.name)),counts=new Map();
     all.forEach(e=>{if(e!==old){const f=mbFam(e.name);counts.set(f,(counts.get(f)||0)+1);}});
-    return mbPartsAvailable(cfg,old.focus).filter(e=>!names.has(e.n)&&(counts.get(mbFam(e.n))||0)<FitIALib.maxFamily(cfg.minutes)).slice(0,40);
+    const hist=v5History(r.id);
+    return mbPartsAvailable(cfg,old.focus).filter(e=>!names.has(e.n)&&!counts.has(mbFam(e.n))&&!v5Recent(hist,e.n)).slice(0,80);
   }
   const all = (r.warmupItems || []).concat(r.exercises || [], r.finisherItems || [], r.cooldownItems || []);
   const counts = new Map();
@@ -2583,11 +2899,12 @@ function mbSwapOptions(r, block, i) {
     if (['fuerza','calistenia'].includes(t)) pool = p.fuerza.concat(p.calistenia);
     pool = pool.filter(e => e.m === lib.m || old.mbType === 'box');
   }
-  return pool.filter(e => !names.has(e.n) && (counts.get(mbFam(e.n)) || 0) < FitIALib.maxFamily(cfg.minutes))
+  const hist=v5History(r.id);
+  return pool.filter(e => !names.has(e.n) && !counts.has(mbFam(e.n)) && !v5Recent(hist,e.n))
     .map(e => ({e, s:Math.random() + (e.n.includes('(')?0:1)}))
     .sort((a,b)=>b.s-a.s).slice(0,40).map(x=>x.e);
 }
-function cxSwapOptions(r, block, i) {
+function cxSwapOptionsLegacy205(r, block, i) {
   const list = block === 'final' ? r.finisherItems : r.exercises;
   const old = list[i]; if (!old) return [];
   const cfg = cxNormCfg(r.cfg || {});
@@ -2609,6 +2926,11 @@ function cxSwapOptions(r, block, i) {
   pool = pool.filter(e => e && !seen.has(e.n) && seen.add(e.n) && !inUse.has(e.n) && cxUsable(e, cfg));
   pool.sort((a, b) => ((lib && b.m === lib.m) - (lib && a.m === lib.m)) || ((lib && b.e === lib.e) - (lib && a.e === lib.e)));
   return pool;
+}
+function cxSwapOptions(r,block,i){
+ if(r&&r.multi)return mbChoices(r,block,i);
+ const h=v5History(r&&r.id);
+ return cxSwapOptionsLegacy205(r,block,i).filter(e=>!v5Recent(h,e.n));
 }
 function cxSwap(r, block, i, name) {
   if (r) mbEnsure(r);
@@ -2882,6 +3204,10 @@ function cxHowHtml(name) {
   return '<details class="cx-how"><summary>Cómo se hace</summary><ul>' + c.cues.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul><div class="cx-mistake">⚠️ Error común: ' + esc(c.mistake) + '</div></details>';
 }
 function cxPresc(e) {
+  if(e.type==='reps'&&e.rx===5){
+    const side=positive(e.secPerRep)>4?' por lado':'';
+    return esc(e.sets+' × '+e.reps+' reps'+side)+(e.rest?' · descanso '+esc(e.restRange||fmtDur(e.rest)):'');
+  }
   const base = cxPrescBase(e);
   return base + (e.repHint ? ' · ' + esc(e.repHint) : '');
 }
@@ -2898,7 +3224,8 @@ function cxPrescBase(e) {
 }
 function cxExCard(e, i, block, editable) {
   const meta = [];
-  if (positive(e.rest)) meta.push('Descanso ' + fmtDur(e.rest));
+  if (e.loadHint) meta.push(esc(e.loadHint));
+  else if (positive(e.rest)) meta.push('Descanso ' + fmtDur(e.rest));
   if (e.tempo && e.type === 'reps') meta.push('Tempo ' + esc(e.tempo));
   if (num(e.rpe)) meta.push('RPE ' + esc(e.rpe));
   if (e.transition != null) meta.push('Total ~' + fmtDur(cxExSec(e)) + ' (incluye ' + fmtDur(e.transition) + ' de transición)');
@@ -3292,6 +3619,7 @@ function cxTrainWork(e, s) {
   return positive(s.time) || (e.cxCoach ? positive(e.cxWork) : 0);
 }
 
+function numsRange(v){return /-/.test(String(v||''));}
 function cxGuideSteps(t) {
   const steps = [];
   const add = (e, phase, workFn, isEdge) => {
@@ -3302,9 +3630,19 @@ function cxGuideSteps(t) {
     if (tr && pending.length === sets.length) steps.push({ kind: 'TRANSICIÓN', sec: tr, phase, name: e.name, notes: 'Prepárate para el siguiente ejercicio.', ex: e });
     pending.forEach((x, j) => {
       const work = workFn(e, x.s);
+      const manual = !isEdge && e.type === 'reps';
+      const targetRep = x.s.guideReps || (manual ? (String(e.target || x.s.reps || '10').match(/\d+/g)||['10']) : null);
+      let repText='';
+      if(manual){
+        const nums=Array.isArray(targetRep)?targetRep.map(Number):[Number(targetRep)];
+        repText=String(nums.length>1?Math.round((nums[0]+nums[nums.length-1])/2):nums[0]);
+        // La serie indica el objetivo máximo del rango, salvo que el usuario use el centro.
+        repText=String(nums[nums.length-1]);
+      }
       steps.push({
-        kind: e.type === 'rounds' ? 'ROUND' : 'TRABAJO', sec: work, phase, name: e.name,
-        detail: isEdge ? '' : (e.type === 'rounds' ? 'Round ' : 'Serie ') + (x.i + 1) + ' de ' + sets.length + (e.type === 'reps' ? ' · ' + (e.target || x.s.reps || 10) + ' reps controladas' : ''),
+        kind: e.type === 'rounds' ? 'ROUND' : 'TRABAJO', sec: work, phase, name: e.name, manual,
+        detail: manual ? 'Serie ' + (x.i + 1) + '/' + sets.length + ' · ' + repText + ' reps' + (e.secPerRep > 4 ? ' por lado' : '') + (numsRange(e.target) ? ' (' + e.target + ')' : '') :
+          isEdge ? '' : (e.type === 'rounds' ? 'Round ' : 'Serie ') + (x.i + 1) + ' de ' + sets.length + (e.type === 'reps' ? ' · ' + (e.target || x.s.reps || 10) + ' reps controladas' : ''),
         notes: e.notes || '', group: e.group || '', ex: e, set: x.s, isEdge
       });
       if (x.i < sets.length - 1) {
@@ -3387,8 +3725,9 @@ function cxOpenGuide() {
       '<div class="bar"><i style="width:' + Math.round((g.steps.length ? g.idx / g.steps.length : 1) * 100) + '%;background:var(--acc)"></i></div>' +
       (st ? '<div class="card" style="text-align:center;margin-top:18px"><div class="small muted">' + esc(st.phase) + (st.group ? ' · ' + esc(st.group) : '') + '</div>' +
         '<div class="phase" style="margin-top:16px">' + esc(st.kind) + '</div>' + (window.FitIAImages && st.name ? (window.FitIAVideos ? FitIAVideos.html(st.name, 'guide') : FitIAImages.html(st.name, 'guide')) : '') + '<h2>' + esc(st.name) + '</h2>' +
-        (st.detail ? '<div class="small">' + esc(st.detail) + '</div>' : '') +
-        '<div class="bigtime" id="cgTime" style="margin:22px 0">' + fmtT(Math.ceil(g.leftMs / 1000)) + '</div>' +
+        (st.detail ? '<div class="small">' + esc(st.manual ? (numsRange(st.ex && st.ex.target) ? 'Rango: ' + st.ex.target + ' repeticiones' : '') : st.detail) + '</div>' : '') +
+        (st.manual ? '<div class="bigtime" id="cgReps" style="margin:22px 0;font-size:30px">' + esc(st.detail.split(' (')[0]) + '</div><p class="small muted">Ritmo de 3-4 segundos por repetición' + (st.ex && st.ex.loadHint ? ' · ' + esc(st.ex.loadHint) : '') + '</p><button type="button" class="btn primary block" id="cgDone" style="min-height:52px;margin:12px 0">✓ Hecho</button>' :
+        '<div class="bigtime" id="cgTime" style="margin:22px 0">' + fmtT(Math.ceil(g.leftMs / 1000)) + '</div>') +
         (st.ex && st.ex.repHint && st.kind !== 'TRANSICIÓN' && st.kind !== 'DESCANSO' ? '<p class="small">' + esc(st.ex.repHint) + '</p>' : '') +
         (st.notes ? '<p class="small muted">' + esc(st.notes) + '</p>' : '') +
         (st.name && exByName(st.name) ? cxHowHtml(st.name) : '') +
@@ -3401,6 +3740,15 @@ function cxOpenGuide() {
     $('#cgClose', m).onclick = close;
     if ($('#cgVoice', m)) $('#cgVoice', m).onclick = () => { S.settings.voice = !S.settings.voice; save(); renderGuide(); if (S.settings.voice) speak('Coach de voz activado'); };
     $('#cgManual', m).onclick = close;
+    if ($('#cgDone', m)) $('#cgDone', m).onclick = () => {
+      const current=g.steps[g.idx];
+      if(!current||!current.manual)return;
+      finishStep(false);
+      g.running=g.idx<g.steps.length;
+      g.last=Date.now();
+      if(g.running&&!g.iv)g.iv=setInterval(()=>tick(true),250);
+      announce();renderGuide();
+    };
     if ($('#cgSwap', m)) $('#cgSwap', m).onclick = () => {
       tick(false);
       const was = g.running;
@@ -3423,12 +3771,14 @@ function cxOpenGuide() {
     let delta = Math.max(0, now - g.last);
     g.last = now;
     let changed = false;
-    while (g.running && g.idx < g.steps.length && delta >= g.leftMs) {
+    while (g.running && g.idx < g.steps.length) {
+      if(g.steps[g.idx].manual)break;
+      if(delta<g.leftMs)break;
       delta -= g.leftMs;
       finishStep(false);
       changed = true;
     }
-    if (g.idx < g.steps.length) g.leftMs -= delta;
+    if (g.idx < g.steps.length && !g.steps[g.idx].manual) g.leftMs -= delta;
     if (changed) { announce(); renderGuide(); }
     else if (draw) {
       // Actualiza sólo los tiempos restantes sin reconstruir los controles.
@@ -3450,6 +3800,7 @@ startTraining = function (id, transient = null) {
   const before = TRAIN;
   let arg = transient;
   const src0 = transient || S.routines.find(x => x.id === id);
+  if(src0&&src0.multi&&!TRAIN)mbEnsure(src0);
   if (src0 && !TRAIN && !src0.multi && (src0.exercises || []).length) {
     mbEnsure(src0);
     mbPersistExisting(src0);
@@ -3470,7 +3821,7 @@ startTraining = function (id, transient = null) {
         const items = (src.exercises || []).concat((src.finisherItems || []).map(e => ({ ...e, block: 'final' })));
         TRAIN.ex.forEach((x, i) => {
           const e = items[i]; if (!e) return;
-          x.cxCoach = true; x.cxWork = cxWorkSec(e); x.transition = positive(e.transition);
+          x.cxCoach = true; x.cxWork = cxWorkSec(e); x.transition = positive(e.transition); x.loadHint=e.loadHint||''; x.secPerRep=e.secPerRep||0;
           x.cxFinal = e.block === 'final';
           if (e.type === 'distance' && !positive(e.time)) x.sets.forEach(y => { y.time = cxWorkSec(e); });
         });
@@ -3761,7 +4112,13 @@ function wkAllowed(lib,cfg){
 }
 function wkRepair(r,c,forbidden,week=new Map()){
   const cfg=cxNormCfg(r.cfg),p=mbPool(cfg),P=FitIAParts;
-  const names=new Set(),fams=new Map(),max=window.FitIALib?FitIALib.maxFamily(cfg.minutes):1;
+  const names=new Set(),fams=new Map(),max=1;
+  const ctx=V5_CONTEXT.get(r);
+  const hist=ctx?ctx.history:v5History(r.id);
+  const peer=ctx?ctx.week:week;
+  // La rutina actual ya está en el mapa semanal; compara con los días anteriores guardados.
+  const peerNames=ctx&&ctx.week&&ctx.before?ctx.before.names:(week.before?week.before.names:new Set());
+  const peerFams=ctx&&ctx.before?ctx.before.fams:(week.before?week.before.fams:new Set());
   const ok=lib=>wkAllowed(lib,cfg);
   let changed=false;
   const entries=mbBlocks(r).flatMap(b=>b.entries.map(x=>({...x,part:x.part||b.part})));
@@ -3770,8 +4127,9 @@ function wkRepair(r,c,forbidden,week=new Map()){
     const conflict=l=>wkLibGroups(l,e,part).some(g=>forbidden.has(g));
     const fam=lib?mbFam(lib.n):'';
     const duplicate=!!lib&&(names.has(lib.n)||(fams.get(fam)||0)>=max);
+    const isRecent=l=>!!l&&(v5Recent(hist,l.n)||peerNames.has(norm(l.n))||peerFams.has(mbFam(l.n)));
     let current=lib;
-    if(!ok(lib)||duplicate||conflict(lib)){
+    if(!ok(lib)||duplicate||conflict(lib)||(isRecent(lib)&&part!=='warm'&&part!=='cool'&&v5HasFresh(r,e,part,names,fams,hist,peerNames,peerFams,c,forbidden))){
       let candidates=[],preferred=null;
       if(part==='warm')candidates=p.movilidad.slice();
       else if(part==='cool')candidates=p.estiramiento.concat(p.movilidad);
@@ -3781,9 +4139,10 @@ function wkRepair(r,c,forbidden,week=new Map()){
       else if(e.mbType==='cardio')candidates=p.cardio.concat(p.movilidad);
       else if(e.focus&&P.isDetail(e.focus))candidates=mbPartsAvailable(cfg,e.focus).slice();
       else candidates=p.fuerza.concat(p.calistenia);
-      const usable=(l,strict)=>ok(l)&&!conflict(l)&&!names.has(l.n)&&(!strict||(fams.get(mbFam(l.n))||0)<max);
+      let useRecent=false;
+      const usable=(l,strict)=>ok(l)&&!conflict(l)&&!names.has(l.n)&&(!strict||((fams.get(mbFam(l.n))||0)<max&&(useRecent||!isRecent(l))));
       let choices=candidates.filter(l=>usable(l,true));
-      if(!choices.length)choices=candidates.filter(l=>usable(l,false));
+      if(!choices.length){useRecent=true;choices=candidates.filter(l=>usable(l,true));}
       if(!choices.length&&part!=='warm'&&part!=='cool'){
         let alternatives=cfg.focus.flatMap(f=>P.partsOf(f)).filter(f=>wkStrengthParts().includes(f)&&!forbidden.has(wkGroup(f)));
         alternatives=alternatives.concat(wkStrengthParts().filter(f=>!forbidden.has(wkGroup(f))));
@@ -3792,14 +4151,14 @@ function wkRepair(r,c,forbidden,week=new Map()){
           if(choices.length){preferred={focus:f,type:'a',title:'🎯 '+wkName(f)};break;}
         }
       }
-      if(!choices.length)choices=p.movilidad.concat(p.estiramiento,p.cardio).filter(l=>ok(l)&&!names.has(l.n));
-      if(!choices.length)choices=p.movilidad.concat(p.fuerza,p.estiramiento).filter(ok);
+      if(!choices.length)choices=p.movilidad.concat(p.estiramiento,p.cardio).filter(l=>ok(l)&&!names.has(l.n)&&!fams.has(mbFam(l.n)));
+      if(!choices.length)choices=p.movilidad.concat(p.fuerza,p.estiramiento).filter(l=>ok(l)&&!names.has(l.n)&&!fams.has(mbFam(l.n)));
       if(choices.length){
         // Prioriza variantes sencillas y ejercicios que no se hayan usado tanto en la semana.
-        const sample=choices.slice(0,250);
+        const sample=choices.length>250?Array.from({length:250},()=>choices[Math.floor(Math.random()*choices.length)]):choices;
         let best=sample[0],score=Infinity;
         for(const l of sample){
-          const s=(week.get(mbFam(l.n))||0)*1.5+(l.n.includes('(')?1:0)+Math.random()*2;
+          const s=(isRecent(l)?20:0)+(hist.names.has(norm(l.n))?30:0)+(week.get(mbFam(l.n))||0)*1.5+(l.n.includes('(')?1:0)+Math.random()*2;
           if(s<score){best=l;score=s;}
         }
         if(!preferred){
@@ -3817,7 +4176,23 @@ function wkRepair(r,c,forbidden,week=new Map()){
   }
   if(cxSessionSeconds(r)!==cfg.minutes*60||mbBlocks(r).some(b=>b.sec%60!==0))mbRefit(r,cfg);
   mbAll(r).forEach(e=>{if(e.rpe!=null)e.rpe=Math.min(num(e.rpe,5)||5,cxRpeCap(cfg));});
+  if(changed)v5UpdateHistory(r);
   return cxRefresh(r);
+}
+function v5UpdateHistory(r){
+ const h=(S.exerciseHistory||[]).find(x=>x.id===r.id);
+ if(h)h.n=mbAll(r).map(e=>e.name);
+}
+function v5HasFresh(r,e,part,names,fams,hist,pn,pf,c,forbidden){
+ const cfg=cxNormCfg(r.cfg),p=mbPool(cfg);
+ let list;
+ if(e.mbType==='walk')list=c.walking?mbWalkList(cfg):p.movilidad;
+ else if(e.mbType==='mob')list=p.movilidad.concat(p.estiramiento);
+ else if(e.mbType==='box')list=p.box;
+ else if(e.mbType==='cardio')list=p.cardio;
+ else if(e.focus&&FitIAParts.isDetail(e.focus))list=mbPartsAvailable(cfg,e.focus);
+ else list=p.fuerza.concat(p.calistenia);
+ return list.some(l=>!names.has(l.n)&&!fams.has(mbFam(l.n))&&!v5Recent(hist,l.n)&&!pn.has(norm(l.n))&&!pf.has(mbFam(l.n))&&wkAllowed(l,cfg)&&!wkLibGroups(l,e,part).some(g=>forbidden.has(g)));
 }
 function wkAllAI(src){
   if(!src||typeof src!=='object')return [];
@@ -3914,8 +4289,12 @@ async function wkGenerate(input,opts={}){
     try{
       const base=wkDayCfg(c,c.days[0],['bp_full']);
       const catalog={},pool=mbPool(base);
+      const promptHistory=v5History();
       const sample=(list,n)=>{
-        const a=list.filter(e=>wkAllowed(e,base));
+        const reduced=list.length>1200?Array.from({length:1200},()=>list[Math.floor(Math.random()*list.length)]):list;
+        let a=reduced.filter(e=>wkAllowed(e,base)&&!v5Recent(promptHistory,e.n));
+        if(a.length<n)a=list.filter(e=>wkAllowed(e,base)&&!v5Recent(promptHistory,e.n));
+        if(!a.length)a=reduced.filter(e=>wkAllowed(e,base));
         const sorted=a.map(e=>({e,s:Math.random()+(e.n.includes('(')?.8:0)-(FitIALib&&FitIALib.reqOf(e).length?.35:0)})).sort((a,b)=>a.s-b.s);
         const out=[],fs=new Set();
         for(const {e} of sorted){const f=mbFam(e.n);if(fs.has(f))continue;fs.add(f);out.push(e.n);if(out.length>=n)break;}
@@ -3944,11 +4323,12 @@ async function wkGenerate(input,opts={}){
         'Cuando laIADecide sea true, elige una división coherente para toda la semana según objetivo y cantidad de días: por ejemplo Push/Pull/Legs, superior/inferior, o box y caminar. La estructura sugerida es solo una referencia: puedes cambiar enfoque y bloques. '+
         'Cuando laIADecide sea false, respeta el enfoque y la estructura indicados. Usa claves de enfoque: bp_push, bp_pull, bp_legs, bp_upper, bp_lower, bp_full, box, caminar, bp_mobility o partes detalladas del catálogo. '+
         'Cada día de entreno empieza con Calentamiento y termina con Enfriamiento, con varios bloques variados en medio. Los minutos enteros de cada bloque suman exactamente los minutos de ese día e incluyen descansos y transiciones. '+
+        'Fuerza, calistenia y pesas: prescribe series por repeticiones, por ejemplo 4 × 10-12 reps con descanso de 60-90 s y RPE moderado. Solo planchas e isométricos, cardio, caminata, rounds de box, HIIT, movilidad y estiramientos se hacen por tiempo. Calcula 3-4 segundos por repetición más descansos. Evita ejercicios recientes y repetir movimientos entre los días de la semana. '+
         'Usa únicamente nombres exactos del catálogo, adecuados a cada bloque. No repitas ejercicios ni variantes en un mismo día. Nunca entrenes fuerte el mismo grupo muscular en días consecutivos. Respeta materiales, lesiones y nivel. '+
         (c.walking?'Incluye un bloque de caminata en cada día de entreno. ':'No incluyas caminatas. ')+
         'No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring.';
       const user={objetivo:lbl(CX_GOALS,c.goal),nivel:c.level,materiales:c.equip.length?c.equip:['peso corporal'],lesiones:c.injuries,
-        edad:num(S.profile.age)||'desconocida',rpeMaximo:cxRpeCap(base),caminar:c.walking,divisionSolicitada:c.auto?WK_SPLITS[c.split].label:'Por día',dias,ejerciciosPermitidos:catalog};
+        ejerciciosRecientes:v5MemoryReport(),edad:num(S.profile.age)||'desconocida',rpeMaximo:cxRpeCap(base),caminar:c.walking,divisionSolicitada:c.auto?WK_SPLITS[c.split].label:'Por día',dias,ejerciciosPermitidos:catalog};
       if(existing&&opts.day!=null){
         const i=targets[0];
         user.diasVecinos=wkNeighbors(i).map(j=>{const d=oldDay(j);return d?{dia:d.weekday,enfoque:d.focus||[],tipo:d.routine?'entreno':'descanso'}:null;}).filter(Boolean);
@@ -4014,11 +4394,16 @@ async function wkGenerate(input,opts={}){
     const cfg=wkDayCfg(c,wd,sch.focus,weekNo);
     let r;
     const same=src&&wkCleanFocus(src.enfoque,c).join('|')===sch.focus.join('|');
+    const before={names:new Set(),fams:new Set()};
+    result.forEach((d,j)=>{if(j!==i&&d&&d.routine)mbAll(d.routine).forEach(e=>{before.names.add(norm(e.name));before.fams.add(mbFam(e.name));});});
+    if(!week.v5fams){week.v5fams=new Set();week.v5names=new Set();}
+    before.names.forEach(n=>week.v5names.add(n));before.fams.forEach(f=>week.v5fams.add(f));
     try{
       const adapted=src?wkAdapt(src,cfg,same):null;
       if(!adapted||!wkAllAI(adapted).some(x=>wkAllowed(mbResolve(x),cfg)))throw new Error('local');
       r=mbBuild(cfg,adapted,{week});
     }catch(_){r=mbBuild(cfg,null,{week});}
+    const context=V5_CONTEXT.get(r);if(context)context.before=before;
     wkRepair(r,c,forbidden);
     let shown=sch.focus;
     if(shown.length>3){
@@ -4027,7 +4412,10 @@ async function wkGenerate(input,opts={}){
       if(filtered.length)shown=filtered;
     }
     const label=shown.slice(0,3).map(wkName).join(' + ')+(shown.length>3?' + '+ (shown.length-3) :'');
+    const previousId=r.id;
     r.id=uid();
+    const recorded=(S.exerciseHistory||[]).find(h=>h.id===previousId);
+    if(recorded)recorded.id=r.id;
     r.name=label+' · '+fmtShort(dates[i]);
     r.planRef={planId:plan.id,week:weekNo,date:dates[i]};
     const note=sch.changed?(wkCleanFocus(chosen[i],c).length?'Ajustado para evitar entrenar los mismos músculos en días consecutivos.':'Ajustado a tu preferencia de caminata.'):'';
@@ -4324,7 +4712,7 @@ function wkOpenPlan(p,day){
   cxSheet({mode:'semanal',weeklyPlan:p,weeklyDay:day});
 }
 
-window.FitIABlocks = { weekly: { generate: wkGenerate, defaults: wkDefaults, muscles: r => [...wkMuscles(r)], next: wkNext }, weeklyView: () => cxSheet({ mode: 'semanal' }), ensure: mbEnsure, ensurePlan: mbEnsurePlan, persist: mbPersist, persistExisting: mbPersistExisting, swapSheet: cxSwapSheet, cuesHtml: cxHowHtml, presc: cxPresc, focusedSamples: mbFocusedSamples, build: mbBuild, template: mbTemplate, count: mbCount, prompt: MB_PROMPT, promptBlocks: mbPromptBlocks, blocks: mbBlocks, day: mbDay, dayHtml: mbPlanDayHtml, planCfg: mbPlanCfg, refit: mbRefit, seconds: cxSessionSeconds, refresh: cxRefresh, view: r => cxSheet({ routine: r }) };
+window.FitIABlocks = { recent: v5MemoryReport, isRecent: n => v5Recent(v5History(),n), isReps: v5IsReps, family: v5Family, weekly: { generate: wkGenerate, defaults: wkDefaults, muscles: r => [...wkMuscles(r)], next: wkNext }, weeklyView: () => cxSheet({ mode: 'semanal' }), ensure: mbEnsure, ensurePlan: mbEnsurePlan, persist: mbPersist, persistExisting: mbPersistExisting, swapSheet: cxSwapSheet, cuesHtml: cxHowHtml, presc: cxPresc, focusedSamples: mbFocusedSamples, build: mbBuild, template: mbTemplate, count: mbCount, prompt: MB_PROMPT, promptBlocks: mbPromptBlocks, blocks: mbBlocks, day: mbDay, dayHtml: mbPlanDayHtml, planCfg: mbPlanCfg, refit: mbRefit, seconds: cxSessionSeconds, refresh: cxRefresh, view: r => cxSheet({ routine: r }) };
 window.FitIACoach = Object.assign(window.FitIACoach || {}, { swapMulti: (r,i) => cxSwap(r,'main',i,''), last: () => CX_LAST,  cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds, cxFromAI, cxFitSession, cxGuideSteps, cxOpenGuide });
 
 const _cxRoutineMinutes = routineMinutes;

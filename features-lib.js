@@ -13,7 +13,48 @@ const EQ_LABEL = { mancuernas: 'Mancuernas', barra: 'Barra', kettlebell: 'Kettle
 const ICON = { 'Pecho': '🏋️', 'Espalda': '🏋️', 'Piernas': '🦵', 'Glúteos': '🍑', 'Hombros': '🏋️', 'Brazos': '💪', 'Core': '🔥', 'Boxeo': '🥊', 'Cardio': '🫀', 'Calistenia': '🤸', 'Movilidad': '🧘' };
 const nn = (s) => norm(String(s || '')).replace(/\s+/g, ' ').trim();
 
+
+const compactMeta=new Map(),compactDefs=new Map();
+function CompactExercise(d,proto,v,eqlabel){
+ this.n=d[0]+v.es;this.m=proto.m;this.e=v.e;this.eq=v.eq;this.met=4;this.i=proto.i;
+ this.lvl=v.advanced?'intermedio':'principiante';this.t=v.eq.length?'fuerza':'calistenia';
+ this.p=proto.p;this.bp=proto.bp;this.base=proto.bases.get(eqlabel)||(proto.bases.set(eqlabel,d[0]+' '+eqlabel),proto.bases.get(eqlabel));
+ this.fam=proto.fam;this.xl=1;this.img=d[5];this._d=d;this._c=v;
+}
+Object.defineProperties(CompactExercise.prototype,{
+ en:{get(){return this._d[1]+this._c.en;},enumerable:true,configurable:true},
+ s:{get(){return [this._c.steps[0],this._d[6],this._c.steps[1],this._c.steps[2],'Mantén una técnica controlada y detente si sientes dolor.'].filter(Boolean);},enumerable:true,configurable:true},
+ easy:{get(){return '';},enumerable:true,configurable:true},
+ hard:{get(){return '';},enumerable:true,configurable:true}
+});
+function expandCompact(row, man) {
+  const c=man.compact,d=c.defs[row[0]],q=c.eq[row[1]],p=c.pos[row[2]],a=c.g[row[3]],b=c.g[row[4]];
+  const key=row[1]+','+row[2]+','+row[3]+','+row[4];
+  let v=compactMeta.get(key);
+  if(!v){
+    const eq=[...new Set(q[3].concat(p[3]))];
+    const e=eq.length?eq.map(k=>EQ_LABEL[k]||k).join(' + '):'Peso corporal';
+    v={eq,e,es:' ('+[q[0],p[0],a[0],b[0]].filter(Boolean).join(', ')+')',
+       en:' ('+[q[1],p[1],a[1],b[1]].filter(Boolean).join(', ')+')',
+       steps:[p[2],a[2],b[2]],
+       search:nn([q[0],q[1],p[0],p[1],a[0],a[1],b[0],b[1],e].join(' ')),
+       advanced:b[0]==='unilateral'||p[0]==='en banco declinado'};
+    compactMeta.set(key,v);
+  }
+  let proto=compactDefs.get(row[0]);
+  if(!proto){
+    const muscle=man.muscles[d[2]];
+    proto={m:muscle,i:ICON[muscle]||'🏋️',p:man.patterns[d[4]],bp:[d[3]],fam:nn(d[0]),dn:nn(d[0]+' '+d[1]+' '+muscle),bases:new Map()};
+    compactDefs.set(row[0],proto);
+  }
+  if(!compactDefSearch.has(d))compactDefSearch.set(d,proto.dn);
+  return new CompactExercise(d,proto,v,q[0]);
+}
+Object.defineProperty(CompactExercise.prototype,'dn',{get(){return compactDefSearch.get(this._d);},configurable:true});
+const compactDefSearch=new WeakMap();
+
 function expand(row, man) {
+  // Las variantes nuevas se guardan de forma compacta.
   const eqk = man.equip || [];
   const eq = [];
   eqk.forEach((k, i) => { if (row[3] & (1 << i)) eq.push(k); });
@@ -23,21 +64,37 @@ function expand(row, man) {
     t: man.types[row[5]], p: man.patterns[row[6]], ...(Array.isArray(row[13]) ? { bp: row[13] } : {}), easy: row[8] || '', hard: row[9] || '', base: row[12] || '', xl: 1 };
 }
 
+async function loadShards(shards) {
+  const out=new Array(shards.length);let next=0;
+  async function worker(){
+    while(next<shards.length){
+      const i=next++;
+      const r=await fetch('ejercicios/'+shards[i]);
+      if(!r.ok)throw new Error('shard');
+      out[i]=await r.json();
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(6,shards.length)},worker));
+  return out;
+}
 XL.load = function () {
   if (XL.promise) return XL.promise;
   XL.promise = fetch('ejercicios/manifest.json').then(r => { if (!r.ok) throw new Error('manifest'); return r.json(); }).then(man =>
-    Promise.all(man.shards.map(s => fetch('ejercicios/' + s).then(r => { if (!r.ok) throw new Error('shard'); return r.json(); }))).then(parts => {
+    loadShards(man.shards).then(parts => {
       const have = new Set(EXERCISES.map(e => nn(e.n)));
-      parts.forEach(rows => rows.forEach(row => {
-        const e = expand(row, man);
+      parts.forEach(rows => {
+      const compact = rows && rows.v === 2;
+      (compact ? rows.r : rows).forEach(row => {
+        const e = compact ? expandCompact(row, man) : expand(row, man);
         const k = nn(e.n);
         if (have.has(k)) return;
         have.add(k);
         EXERCISES.push(e);
         XL.list.push(e);
         XL.byNorm.set(k, e);
-        if (row[11]) { XL.aliases.set(row[11], e); }
-      }));
+        if (!compact && row[11]) { XL.aliases.set(row[11], e); }
+      });
+    });
       const treadmill = XL.byNorm.get(nn('Caminata en caminadora'));
       if (treadmill) {
         [
@@ -215,6 +272,7 @@ function typeOf(e) {
   return 'fuerza';
 }
 function eqKeysOf(e) { return reqOf(e).filter(k => k !== '__desconocido__'); }
+const searchCache=new WeakMap();
 function libFiltered() {
   const q = nn(LIBF.q);
   const words = q ? q.split(' ') : [];
@@ -224,8 +282,21 @@ function libFiltered() {
     if (LIBF.t !== 'Todos' && typeOf(e) !== LIBF.t) return false;
     if (LIBF.eq === 'ninguno') { if (eqKeysOf(e).length) return false; }
     else if (LIBF.eq !== 'Todos' && !eqKeysOf(e).includes(LIBF.eq)) return false;
+    if (words.length && e._c) {
+      if (!words.every(w => e.dn.includes(w) || e._c.search.includes(w))) {
+        // Permite también búsquedas que crucen el nombre y sus variantes.
+        let fallback=searchCache.get(e);
+        if(fallback===undefined){
+          if(!/[()]/.test(q))return false;
+          fallback=nn(e.n+' '+(e.en||'')+' '+e.e+' '+e.m);searchCache.set(e,fallback);
+        }
+        if(!words.every(w=>fallback.includes(w)))return false;
+      }
+      return true;
+    }
     if (words.length) {
-      const hay = nn(e.n + ' ' + (e.en || '') + ' ' + e.e + ' ' + e.m);
+      let hay=searchCache.get(e);
+      if(hay===undefined){hay=nn(e.n+' '+(e.en||'')+' '+e.e+' '+e.m);searchCache.set(e,hay);}
       if (!words.every(w => hay.includes(w))) return false;
     }
     return true;
@@ -257,7 +328,8 @@ function libViewHtml() {
 function bindLibView(root) {
   const refresh = () => { const r = root.querySelector('#xlLibResults'); if (r) { r.innerHTML = libResultsHtml(); bindMore(root); } };
   const q = root.querySelector('#xlLibQ');
-  if (q) q.oninput = () => { LIBF.q = q.value; LIBF.limit = 60; refresh(); };
+  let searchTimer=null;
+  if (q) q.oninput = () => { LIBF.q=q.value;LIBF.limit=60;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(q.isConnected)refresh();},160); };
   const partSelect = root.querySelector('#xlLibParts'), partChips = root.querySelector('#xlLibPartChips');
   const drawParts = () => {
     if (partChips) {
@@ -402,7 +474,8 @@ XL.family = function (name) {
   if (famCache.has(n)) return famCache.get(n);
   const lib = exByName(n);
   let v;
-  if (lib && lib.t === 'caminar') v = 'caminata ' + norm(lib.base || n).replace(/,.*$/, '');
+  if (lib && lib.fam) v = lib.fam;
+  else if (lib && lib.t === 'caminar') v = 'caminata ' + norm(lib.base || n).replace(/,.*$/, '');
   else {
     const base = lib && lib.base ? lib.base : n;
     v = nn(base);
@@ -417,14 +490,28 @@ XL.family = function (name) {
   famCache.set(n, v);
   return v;
 };
-XL.maxFamily = minutes => (Number(minutes) || 30) >= 60 ? 2 : 1;
+XL.maxFamily = () => 1;
 
 XL.allowedOne = (e, cfg) => !!e && XL.equipOk(e, cfg) && XL.levelOk(e, cfg);
 
 // Muestra variada: una o pocas variantes por movimiento, priorizando materiales elegidos.
 XL.sample = function (list, cfg, limit = 160, distinct = 1) {
   const groups = new Map();
-  const all = shuffle(list);
+  let all=list;
+  if(list.length>4000){
+    const groupsSeen=new Map();
+    all=[];
+    const shuffledIdx=Array.from({length:list.length},(_,i)=>i);
+    for(let i=0;i<shuffledIdx.length;i++){
+      const j=i+Math.floor(Math.random()*(shuffledIdx.length-i));
+      const t=shuffledIdx[i];shuffledIdx[i]=shuffledIdx[j];shuffledIdx[j]=t;
+      const e=list[shuffledIdx[i]];
+      const f=XL.family(e.n)+(e.xl?'|xl':'|base');
+      const n=groupsSeen.get(f)||0;
+      const limitPer=Math.max(2,distinct);
+      if(n<limitPer){groupsSeen.set(f,n+1);all.push(e);}
+    }
+  }else all=shuffle(list);
   const score = e => {
     let s = 0;
     if (!e.xl) s += 1;

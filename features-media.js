@@ -14,6 +14,7 @@ function imageId(name) {
 }
 function resolveImage(name) {
   const e = name && typeof name === 'object' ? name : exByName(name);
+  if (e && e.img) return e.img;
   const n = e ? e.n : String(name || '');
   let i;
   if (e && e.xl) {

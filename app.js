@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.4';
+const APP_VERSION = '2.0.5';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2693,7 +2693,7 @@ async function genPlanAI() {
       const system=SAFETY_SYS+' Diseña un plan de entrenamiento seguro. '+B.prompt+
         'Incluye caminata y box solo con material o sombra. Sin sparring ni ejercicios al fallo. Responde SOLO JSON: {"titulo":"...","nota":"...","dias":[{"nombre":"Día 1 · ...","bloques":[{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto"]}]}]}';
       const user=JSON.stringify({perfil:profileContext(),partesElegidas:(c.focus||[]).map(f=>window.FitIAParts?FitIAParts.label(f):f),dias:days.map((d,i)=>({dia:i+1,tipo:d.title,bloques:B.promptBlocks(d.cfg)})),
-        minutosPorSesion:c.minutes,numeroDeBloques:B.count(c.minutes),materiales:FitIALib.labels(c.equip),ejerciciosPermitidos:names});
+        minutosPorSesion:c.minutes,numeroDeBloques:B.count(c.minutes),materiales:FitIALib.labels(c.equip),ejerciciosPermitidos:names,ejerciciosRecientes:B.recent()});
       let timer, txt;
       try {
         txt=await Promise.race([aiChat([{role:'system',content:system},{role:'user',content:user}],{json:true}),
@@ -3615,7 +3615,7 @@ async function qrGenerate(cfg) {
       const system=SAFETY_SYS+' Eres entrenador. Crea UNA rutina en español de México. '+B.prompt+
         'Incluye todas las categorías elegidas. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, nunca sparring. Formato: {"nombre":"...","bloques":[{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto"]}]}';
       const user=JSON.stringify({minutosTotales:tpl.cfg.minutes,numeroDeBloques:tpl.blocks.length,estructuraBloques:B.promptBlocks(c),
-        categorias:tpl.cfg.focus.map(f=>window.FitIAParts?FitIAParts.label(f):f),equipo:FitIALib.labels(c.equip||[]),nivel:tpl.cfg.level,ejerciciosPermitidos:names});
+        categorias:tpl.cfg.focus.map(f=>window.FitIAParts?FitIAParts.label(f):f),equipo:FitIALib.labels(c.equip||[]),nivel:tpl.cfg.level,ejerciciosPermitidos:names,ejerciciosRecientes:B.recent()});
       let timer,txt;
       try {txt=await Promise.race([aiChat([{role:'system',content:system},{role:'user',content:user}],{json:true,temperature:.5}),
         new Promise((_,rej)=>{timer=setTimeout(()=>rej(new Error('timeout')),45000);})]);}
