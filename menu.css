@@ -47,3 +47,6 @@
 .fm-hub-item small{font-size:12px;color:var(--muted);line-height:1.35}
 .fm-rest>.between{align-items:flex-start}
 .fm-rest>.between>b{overflow-wrap:anywhere}
+.fm-near-dish{padding:6px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.fm-near-dish .fm-light{font-size:10px;padding:2px 6px}
+a.btn{display:inline-flex;align-items:center;text-decoration:none;color:inherit}

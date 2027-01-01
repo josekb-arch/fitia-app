@@ -62,6 +62,12 @@ function remainingToday(){
  const date=dkey(),T=C.targets(date,st().cfg),t=dayTotals(date);
  return {T,n:{kcal:T.kcal-t.kcal,p:T.p-t.p,c:T.c-t.c,f:T.lim.f-t.f,az:T.lim.az-t.az,na:T.lim.na-t.na}};
 }
+function restaurantRemaining(){
+ const {T,n}=remainingToday();
+ const share=defaultMeal()==='snacks'?.25:.28;
+ const cap={kcal:T.kcal*share,p:T.p*share,c:T.c*share,f:T.lim.f*share,az:T.lim.az*share,na:T.lim.na*share};
+ return Object.fromEntries(Object.keys(cap).map(k=>[k,Math.min(n[k],cap[k])]));
+}
 function targetForMeal(d,i){
  const T=C.targets(d.date);
  const others=d.meals.filter((_,j)=>j!==i&&!j&&false);
@@ -113,14 +119,17 @@ function itName(){return '';}
 
 function restScore(n,t){
  const k=Math.max(80,t.kcal);
- let s=4*Math.pow((n.kcal-Math.max(50,t.kcal))/k,2);
- s+=1.5*Math.pow((n.p-Math.max(0,t.p))/Math.max(10,t.p),2);
+ const color=light(n,t);
+ let s=(n.kcal<t.kcal?1.5:4)*Math.pow((n.kcal-Math.max(50,t.kcal))/k,2);
+ s+=color==='red'?3:color==='yellow'?.6:0;
+ if(t.p>0&&n.p<t.p)s+=.5*(t.p-n.p)/t.p;
+ s+=(n.p>t.p?.35:1.5)*Math.pow((n.p-Math.max(0,t.p))/Math.max(10,t.p),2);
  s+=.7*Math.pow((n.c-Math.max(0,t.c))/Math.max(15,t.c),2);
  s+=1.2*Math.pow((n.f-Math.max(0,t.f))/Math.max(6,t.f),2);
  if(n.kcal>t.kcal)s+=3*(n.kcal-t.kcal)/k;
  if(n.f>Math.max(0,t.f))s+=1.5*(n.f-Math.max(0,t.f))/Math.max(6,t.f);
  if(n.az>Math.max(0,t.az))s+=1.5*(n.az-Math.max(0,t.az))/Math.max(5,t.az);
- if(n.na>Math.max(0,t.na))s+=1.2*(n.na-Math.max(0,t.na))/Math.max(200,t.na);
+ if(n.na>Math.max(0,t.na))s+=Math.min(1.5,.6*(n.na-Math.max(0,t.na))/Math.max(200,t.na));
  return s;
 }
 function rankRest(chainId,t,snack=false,day=null,index=-1){
@@ -136,7 +145,8 @@ function rankRest(chainId,t,snack=false,day=null,index=-1){
  // Prefer real meals; use other items only when a chain has no suitable solid food.
  if(solid.length)pool=solid;
  const pref=new Map();
- return pool.map(it=>({it,s:restScore(it.base,t)-(C.taste(it).score||0)*.08})).sort((a,b)=>a.s-b.s).map(x=>x.it);
+ const order={green:0,yellow:1,red:2};
+ return pool.map(it=>({it,s:restScore(it.base,t)-(C.taste(it).score||0)*.08,color:order[light(it.base,t)]})).sort((a,b)=>a.color-b.color||a.s-b.s).map(x=>x.it);
 }
 function distinct(list,n){
  const out=[],seen=new Set();
@@ -162,7 +172,7 @@ async function restaurantSheet(ctx={}){
  let chain=ctx.chain||st().lastChain||'';
  if(!chains.some(c=>c.id===chain))chain=(chains.find(c=>c.id==='subway')||chains[0]).id;
  let choices=[],working=[],picked=-1,message='',workingBusy=false,seq=0;
- const t=d?targetForMeal(d,ctx.index):remainingToday().n;
+ const t=d?targetForMeal(d,ctx.index):restaurantRemaining();
  const snack=d?isSnack(d.meals[ctx.index].slot):defaultMeal()==='snacks';
  function initial(){
    choices=distinct(rankRest(chain,t,snack,d,ctx.index),6);
@@ -172,7 +182,7 @@ async function restaurantSheet(ctx={}){
  function draw(){
    const top=working.slice(0,3);
    body.innerHTML='<label class="f" for="fmChain">Restaurante</label><select class="inp" id="fmChain">'+chains.map(c=>'<option value="'+esc(c.id)+'" '+(c.id===chain?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select>'+
-   '<p class="note" style="margin:10px 0">'+(d?'Te queda para esta comida según tu menú: ':'Te queda hoy según tu diario: ')+macro({kcal:Math.max(0,t.kcal),p:Math.max(0,t.p),c:Math.max(0,t.c),f:Math.max(0,t.f)})+'</p>'+
+   '<p class="note" style="margin:10px 0">'+(d?'Te queda para esta comida según tu menú: ':'Para esta comida, según lo que te queda hoy: ')+macro({kcal:Math.max(0,t.kcal),p:Math.max(0,t.p),c:Math.max(0,t.c),f:Math.max(0,t.f)})+'</p>'+
    (t.kcal<100?'<p class="note warn">Ya estás cerca de tu meta. Considera una porción pequeña o espera a tu siguiente comida; no dejes de comer si tienes hambre.</p>':'')+
    '<div class="row" style="margin:10px 0;gap:8px;flex-wrap:wrap"><button class="btn sm primary" id="fmRestAI" '+(workingBusy?'disabled':'')+'>'+(workingBusy?'Buscando…':'✨ Elegir con IA lo mejor')+'</button></div>'+
    (message?'<p class="small muted">'+esc(message)+'</p>':'')+
@@ -180,7 +190,7 @@ async function restaurantSheet(ctx={}){
      '<div class="fm-mods">'+MODS.map(([k,l])=>'<label><input type="checkbox" data-rmod="'+k+'" data-i="'+i+'" '+(m.mods&&m.mods[k]?'checked':'')+'> '+l+'</label>').join('')+'</div>'+
      '<div class="fm-actions"><button class="btn sm primary" data-rpick="'+i+'">'+(d?'Usar en mi menú':'＋ Agregar al diario')+'</button>'+
      (!d&&C.current()?'<button class="btn sm" data-rmenu="'+i+'">Cambiar comida del menú</button>':'')+'</div></div>').join(''):'<p class="note warn">No hay opciones compatibles en este restaurante. Prueba con otra cadena.</p>')+
-   '<p class="small muted">Las modificaciones son aproximadas. Confirma los alérgenos directamente con el restaurante.</p>';
+   '<p class="small muted">Las modificaciones son aproximadas. Los platillos marcados como estimados son opciones típicas de ese tipo de restaurante; confirma su disponibilidad y los alérgenos con el restaurante.</p>';
    $('#fmChain',body).onchange=e=>{seq++;chain=e.target.value;st().lastChain=chain;save();message='';workingBusy=false;initial();draw();};
    $$('[data-rmod]',body).forEach(el=>el.onchange=()=>{const m=working[+el.dataset.i];m.mods=m.mods||{};m.mods[el.dataset.rmod]=el.checked;C.setQ(m,1);draw();});
    const apply=(m)=>{
@@ -238,5 +248,5 @@ async function restaurantSheet(ctx={}){
  initial();draw();
 }
 function ctxStateReplace(ctx,m){C.replace(ctx.plan,ctx.day,ctx.index,m,false);}
-Object.assign(C,{restaurants,restaurantSheet,remainingToday,targetForMeal,light,badge,mealLight,macro,MODS,modLabel,rankRest,distinct,chains:()=>chains,restItems:()=>items,restMeal});
+Object.assign(C,{restaurants,restaurantSheet,remainingToday,restaurantRemaining,targetForMeal,light,badge,mealLight,macro,MODS,modLabel,rankRest,distinct,chains:()=>chains,restItems:()=>items,restMeal});
 })();
