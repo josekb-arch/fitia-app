@@ -27,7 +27,7 @@ function sessions(name){
      (e.sets||[]).forEach(s=>{if(s&&s.done&&num(s.reps)>0)sets.push({kg:num(s.kg),reps:num(s.reps),rpe:num(s.rpe)});});
      if(e.target)targets.push(e.target);
    });
-   if(sets.length)out.push({id:w.id,d:w.d,t:w.t||'',wi,sets,target:targets[0]||'',
+   if(sets.length)out.push({deload:(w.exercises||[]).some(e=>e&&key(e.name)===k&&e.deload),id:w.id,d:w.d,t:w.t||'',wi,sets,target:targets[0]||'',
      max:Math.max(...sets.map(s=>s.kg)),
      volume:sets.reduce((a,s)=>a+s.kg*s.reps,0),
      reps:sets.reduce((a,s)=>a+s.reps,0),
@@ -52,7 +52,9 @@ function increment(name,kg){
  return kg<10?1:2.5;
 }
 function recommend(name,target){
- const h=sessions(name);if(!h.length)return null;
+ const all=sessions(name);if(!all.length)return null;
+ const normal=all.filter(x=>!x.deload);
+ const h=normal.length?normal:all;
  const last=h[h.length-1];
  const [lo,hi]=range(target||last.target,last.sets[0].reps);
  const kg=last.max;
@@ -106,6 +108,7 @@ function prepare(e,src){
 }
 function trainHtml(e){
  if(!e||e.type!=='reps')return '';
+ if(e.deload)return '<div class="note fs-train"><div class="between"><b>🔋 Semana de descarga</b><button type="button" class="btn sm ghost" data-fs="open" data-name="'+esc(e.name)+'">Ver gráfica</button></div><div style="margin-top:5px">Entrena ligero y termina cada serie con varias repeticiones de reserva.</div></div>';
  const rec=recommend(e.name,e.targetReps||e.target);
  return '<div class="note fs-train"><div class="between"><b>'+(rec&&prefs().auto?'📈 Progresión automática':'🏋️ Progreso del ejercicio')+'</b><button type="button" class="btn sm ghost" data-fs="open" data-name="'+esc(e.name)+'">Ver gráfica</button></div>'+
  (rec?'<div style="margin-top:5px">Última vez ('+esc(fmtShort(rec.last.d))+'): '+rec.last.sets.map(s=>r1(s.kg)+' kg × '+r1(s.reps)).join(' · ')+'</div>'+

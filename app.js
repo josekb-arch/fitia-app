@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.15';
+const APP_VERSION = '2.0.16';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2008,7 +2008,7 @@ function trainingExerciseBase(src) {
   const e = normalizePlan(copyData(src));
   return { name: e.name, type: e.type, rest: e.rest === '' || e.rest == null ? 60 : positive(e.rest), group: e.group || '', target: src.reps || '', notes: e.notes || '', timeUnit: timeUnitOf(e), distUnit: distUnitOf(e), sets: planToSets(e, false) };
 }
-function trainingExercise(src) { const e = trainingExerciseBase(src); return window.FitIAStrength ? FitIAStrength.prepare(e, src) : e; }
+function trainingExercise(src) { let e = trainingExerciseBase(src); if (window.FitIAStrength) e = FitIAStrength.prepare(e, src); return window.FitIADeload ? FitIADeload.adjust(e, src) : e; }
 function startTraining(id, transient = null) {
   const r = transient || S.routines.find(x => x.id === id); if (!r) return;
   if (TRAIN && $('#trainScreen')) { toast('Termina o sal del entrenamiento actual'); showTrain(); return; }
@@ -2242,7 +2242,7 @@ async function finishTraining() {
     const done = TRAIN.ex.filter(x => x.sets.some(s => s.done));
     if (!done.length && !(await confirmBox('No marcaste ninguna serie. ¿Guardar de todos modos?', 'Guardar'))) return;
     const before = personalRecords();
-    const exercises = TRAIN.ex.map(x => ({ name: x.name, type: x.type, ...(x.targetReps ? { target: x.targetReps } : {}), rest: x.rest, notes: x.notes || '', sets: x.sets.map(cleanSet), ...(x.met ? { met: x.met } : {}) }));
+    const exercises = TRAIN.ex.map(x => ({ name: x.name, type: x.type, ...(x.targetReps ? { target: x.targetReps } : {}), rest: x.rest, notes: x.notes || '', ...(x.deload ? { deload: true } : {}), sets: x.sets.map(cleanSet), ...(x.met ? { met: x.met } : {}) }));
     const met = weightedMet(done.length ? exercises.map(x => ({ ...x, sets: x.sets.filter(s => s.done) })) : exercises.map(x => ({ ...x, sets: x.sets.map(s => ({ ...s, done: true })) })));
     const w = { id: uid(), d: dkey(), t: new Date().toTimeString().slice(0, 5), name: TRAIN.name, minutes, kcal: r0(estimateKcal(met, minutes, S.profile.weight)), exercises };
     S.workouts.push(w); save();
