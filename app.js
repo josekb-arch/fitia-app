@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.9';
+const APP_VERSION = '2.0.10';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -3011,7 +3011,7 @@ function openSettings() {
     '<div id="aiOpenAIBox"><input class="inp" id="apikey" type="password" placeholder="sk-…" value="' + esc(getOpenAIKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="keySave">Guardar clave</button><button class="btn" id="keyTest">Probar</button><button class="btn danger" id="keyDel">Quitar</button></div></div>' +
     '<p class="small muted">Las claves se guardan solo en este dispositivo (localStorage) y se envían únicamente a OpenAI. Sin clave, todo lo demás funciona igual.</p><div id="keyOut"></div>' +
     '<hr class="sep"><h3>🏷️ Clave de USDA FoodData Central (opcional)</h3><input class="inp" id="fdckey" type="password" placeholder="Clave gratuita de USDA" value="' + esc(getFdcKey()) + '" autocomplete="off" style="margin-top:8px"><div class="row" style="margin-top:8px"><button class="btn primary" id="fdcSave">Guardar clave</button><button class="btn danger" id="fdcDel">Quitar</button></div><p class="small muted">Sin clave propia se usa la clave de demostración. Puedes pedir una gratis en <a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">USDA FoodData Central</a>. Se guarda solo en este dispositivo.</p>' +
-    '<hr class="sep"><h3>🔔 Recordatorios</h3><div class="between" style="margin-top:8px"><span>Activar recordatorios</span><button class="switch ' + (rm.on ? 'on' : '') + '" id="swRem"></button></div>' +
+    '<hr class="sep"><h3>🔔 Recordatorios</h3><button class="btn sm block" type="button" data-fm="reminders" style="margin-bottom:8px">Personalizar todos los recordatorios</button><div class="between" style="margin-top:8px"><span>Activar recordatorios</span><button class="switch ' + (rm.on ? 'on' : '') + '" id="swRem"></button></div>' +
     '<div class="grid3"><div><label class="f">Desayuno</label><input class="inp" type="time" data-rem="0" value="' + rm.comida[0] + '"></div><div><label class="f">Comida</label><input class="inp" type="time" data-rem="1" value="' + rm.comida[1] + '"></div><div><label class="f">Cena</label><input class="inp" type="time" data-rem="2" value="' + rm.comida[2] + '"></div></div>' +
     '<div class="between" style="margin-top:10px"><span>💧 Recordar agua cada</span><select class="inp" id="remAgua" style="width:auto"><option value="1">1 h</option><option value="2">2 h</option><option value="3">3 h</option></select></div>' +
     '<div class="between" style="margin-top:10px"><span>🏋️ Recordar entrenar</span><input class="inp" type="time" id="remTrain" value="' + rm.entrenar + '" style="width:auto"></div>' +
@@ -3148,7 +3148,8 @@ async function notify(title, body) {
     else new Notification(title, { body, icon: 'icons/icon-192.png' });
   } catch (e) { }
 }
-function checkReminders() {
+function checkReminders() { return window.FitIAReminders ? FitIAReminders.check() : legacyCheckReminders(); }
+function legacyCheckReminders() {
   const rm = S.settings.reminders; if (!rm.on) return;
   const now = new Date(); const hm = pad(now.getHours()) + ':' + pad(now.getMinutes()); const today = dkey();
   const fire = (id, title, body) => { const key = today + ' ' + id; if (S.lastRemind[key]) return; S.lastRemind[key] = 1; save(); notify(title, body); };
