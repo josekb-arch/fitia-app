@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.10';
+const APP_VERSION = '2.0.11';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -317,7 +317,7 @@ function render() {
   applyTheme();
   $$('#tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB));
   if (typeof applyLanguage === 'function') applyLanguage();
-  const fn = { hoy: viewHoy, comida: viewComida, rutinas: viewRutinas, ia: viewIA, progreso: viewProgreso, coach: () => window.FitIAMenu ? FitIAMenu.hub() : viewIA() }[TAB] || viewHoy;
+  const fn = { hoy: viewHoy, comida: viewComida, rutinas: viewRutinas, ia: viewIA, progreso: viewProgreso, coach: () => (window.FitIACoachChat && FitIACoachChat.view()) || (window.FitIAMenu ? FitIAMenu.hub() : viewIA()) }[TAB] || viewHoy;
   view().innerHTML = '<div class="screen">' + fn() + '</div>';
   if (!S.onboarded) showOnboarding(); else $('#onb')?.remove();
   const xlTab = document.getElementById('xlLibTab'); if (xlTab && window.FitIALib) FitIALib.bindLibView(xlTab);
@@ -2523,6 +2523,10 @@ function coachHtml() {
   return h;
 }
 async function coachSend(text) {
+  if (window.FitIACoachChat) return FitIACoachChat.send(text || $('#coachIn')?.value || '');
+  return legacyCoachSend();
+}
+async function legacyCoachSend(text) {
   text = (text || $('#coachIn')?.value || '').trim(); if (!text) return;
   S.chat.push({ r: 'u', t: text }); S.chat.push({ r: 'a', t: '…', loading: true }); save(); render();
   scrollChat();
