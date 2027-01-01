@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.6';
+const APP_VERSION = '2.0.7';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -64,6 +64,7 @@ function save() {
   catch (e) { toast('No se pudo guardar: almacenamiento lleno'); }
   if (typeof scheduleMirror === 'function') scheduleMirror();
   if (typeof cloudMarkChanged === 'function') { cloudMarkLocalTime(); cloudMarkChanged(); }
+  if (window.FitIAMenu && S && S.menus) FitIAMenu.scheduleSync();
 }
 
 /* ---------- IndexedDB (fotos) ---------- */
@@ -316,7 +317,7 @@ function render() {
   applyTheme();
   $$('#tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB));
   if (typeof applyLanguage === 'function') applyLanguage();
-  const fn = { hoy: viewHoy, comida: viewComida, rutinas: viewRutinas, ia: viewIA, progreso: viewProgreso }[TAB] || viewHoy;
+  const fn = { hoy: viewHoy, comida: viewComida, rutinas: viewRutinas, ia: viewIA, progreso: viewProgreso, coach: () => window.FitIAMenu ? FitIAMenu.hub() : viewIA() }[TAB] || viewHoy;
   view().innerHTML = '<div class="screen">' + fn() + '</div>';
   if (!S.onboarded) showOnboarding(); else $('#onb')?.remove();
   const xlTab = document.getElementById('xlLibTab'); if (xlTab && window.FitIALib) FitIALib.bindLibView(xlTab);
@@ -415,6 +416,7 @@ function viewComida() {
   h += '<div class="quick"><button data-act="food-photo"><span class="e">📸</span>Foto IA</button><button data-act="food-barcode"><span class="e">🏷️</span>Código</button><button data-act="food-text"><span class="e">✍️</span>Escribir</button><button data-act="food-search"><span class="e">🔎</span>Buscar</button></div>';
   h += '<div class="row" style="margin-bottom:12px;flex-wrap:wrap"><button class="btn sm" data-act="food-manual">＋ Manual</button><button class="btn sm" data-act="copy-meal">📋 Copiar comida/día</button><button class="btn sm" data-act="my-foods">⭐ Mis alimentos</button><button class="btn sm" data-act="day-analysis">✨ ¿Cómo comí?</button></div>';
   h += '<div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:6px"><button class="btn sm primary" data-act="food-describe-offline">✍️ Sin IA</button><button class="btn sm" data-act="open-recipes">🥑 Recetas fit</button><button class="btn sm" data-act="food-menu-photo">🍽️ Foto menú</button><button class="btn sm" data-act="food-label-photo">🏷️ Etiqueta</button><button class="btn sm" data-act="open-shopping">🛒 Súper</button></div>';
+  if (window.FitIAMenu) h += '<div class="grid2" style="margin-bottom:12px"><button class="btn sm" data-fm="open-day">🍽️ Menú del día</button><button class="btn sm" data-fm="week">🗓️ Menú semanal</button></div>';
   MEALS.forEach(([k, name, e]) => {
     const items = dayFoods(d).filter(x => x.meal === k);
     const kc = items.reduce((a, x) => a + num(x.kcal), 0);
@@ -2773,7 +2775,8 @@ function savePlan() {
 }
 
 /* menú IA */
-function menuHtml() {
+function menuHtml() { return window.FitIAMenu ? FitIAMenu.render() : legacyMenuHtml(); }
+function legacyMenuHtml() {
   let h = '<div class="card"><h3>Plan de comidas</h3><p class="small muted">Menú con comida mexicana que se acerca a tus calorías y macros, con lista del súper.</p><div class="row"><button class="btn primary block" data-act="menu-ai" data-k="dia">✨ Menú del día</button><button class="btn block" data-act="menu-ai" data-k="semana">✨ Menú semanal</button></div><div id="menuOut" style="margin-top:10px"></div></div>';
   const mp = S.mealPlan;
   if (mp) {
@@ -2787,6 +2790,7 @@ function menuHtml() {
   return h;
 }
 async function genMenu(kind) {
+  if (window.FitIAMenu) { FitIAMenu.open(kind === 'semana' ? 'semana' : 'dia'); return FitIAMenu.generate(kind === 'semana' ? 'semana' : 'dia', getOpenAIKey() ? 'ai' : 'offline').then(() => render()); }
   const out = $('#menuOut'); if (out) out.innerHTML = '<div class="empty"><span class="spinner" style="border-top-color:var(--acc)"></span> Preparando tu menú…</div>';
   const c = calc();
   try {

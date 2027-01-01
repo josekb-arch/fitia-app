@@ -189,7 +189,7 @@ function openMenuPhotoAI(meal = defaultMeal()) {
     $('#menuPrev', sh.el).innerHTML = '<img src="' + dataUrl + '" alt="Menú" style="width:100%;max-height:180px;object-fit:cover;border-radius:12px">';
     $('#menuRes', sh.el).innerHTML = '<div class="empty"><span class="spinner" style="border-top-color:var(--acc)"></span> Analizando opciones del menú…</div>';
     try {
-      const prompt = 'Eres un nutriólogo amable para un joven en México. Analiza este menú de restaurante y sugiere las 3 mejores opciones para pedir hoy sabiendo que le quedan aprox. ' + remK + ' kcal, ' + remP + ' g proteína y ' + remF + ' g grasa. Tono positivo, sin regaños. Responde SOLO JSON: {"opciones":[{"nombre":"...","por_que":"breve razón","tip":"ej. pedir salsa aparte","kcal":450,"p":35,"c":40,"f":14}]}';
+      const prompt = 'Eres un nutriólogo amable para un joven en México. Analiza este menú de restaurante y describe hasta 6 platillos distintos que aparezcan en esta foto, empezando por los más adecuados para pedir hoy, sabiendo que le quedan aprox. ' + remK + ' kcal, ' + remP + ' g proteína y ' + remF + ' g grasa. Tono positivo, sin regaños. Responde SOLO JSON: {"opciones":[{"nombre":"...","por_que":"breve razón","tip":"ej. pedir salsa aparte","kcal":450,"p":35,"c":40,"f":14,"az":5,"na":500}]}';
       const txt = await aiChat([
         { role: 'system', content: SAFETY_SYS },
         { role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: dataUrl } }] }
@@ -198,7 +198,8 @@ function openMenuPhotoAI(meal = defaultMeal()) {
       const opts = (data && Array.isArray(data.opciones)) ? data.opciones : [];
       if (!opts.length) { $('#menuRes', sh.el).innerHTML = '<div class="note warn">No se pudieron leer platillos claros en la foto. Intenta acercar más la cámara.</div>'; return; }
       $('#menuRes', sh.el).innerHTML = opts.map((o, i) =>
-        '<div class="card tight" style="margin-bottom:8px">' +
+        '<div class="card tight fm-photo" style="margin-bottom:8px">' +
+          (window.FitIAMenu ? '<div style="margin-bottom:5px">' + FitIAMenu.badge(FitIAMenu.photoLight(o, meal), '') + '</div>' : '') +
           '<div class="between"><b>' + (i + 1) + '. ' + esc(o.nombre) + '</b><div class="kcal">' + r0(num(o.kcal)) + '<small>kcal</small></div></div>' +
           '<div class="small muted" style="margin:4px 0">P ' + r1(num(o.p)) + ' g · C ' + r1(num(o.c)) + ' g · G ' + r1(num(o.f)) + ' g</div>' +
           '<p class="small" style="margin:4px 0">' + esc(o.por_que || '') + (o.tip ? ' · <b>Tip:</b> ' + esc(o.tip) : '') + '</p>' +

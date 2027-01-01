@@ -134,12 +134,12 @@ function errorText(e){
  return map[c]||(e&&e.userMessage)||'No se pudo completar la operación. Inténtalo de nuevo o agrega tus ingredientes a mano.';
 }
 const fail=(code,msg)=>Object.assign(new Error(code),{code,userMessage:msg});
-let saved=[];
+let saved=Array.isArray(S.fridgeItems)?S.fridgeItems.slice():[];
 function openFridge(){
  const sh=openSheet('🧊 Escáner de refri','<div id="frRoot">Cargando…</div>');
  const root=sh.el.querySelector('#frRoot');
  let items=saved.slice(),busy=false,message='',isError=false,preview='',extras=[],limit=12;
- const persist=()=>{saved=items.slice();};
+ const persist=()=>{saved=items.slice();S.fridgeItems=saved.slice();save();};
  function merge(vals){
    let added=0;
    for(const v of vals){
@@ -333,5 +333,5 @@ function openFridge(){
  FitIARecipes.load().then(draw).catch(()=>{if(root.isConnected)root.innerHTML='<p class="note warn" role="alert">No se pudieron cargar las recetas. Conéctate a internet e inténtalo de nuevo.</p>';});
  return sh;
 }
-window.FitIAFridge={open:openFridge,rank};
+window.FitIAFridge={open:openFridge,rank,items(){return saved.slice();}};
 })();

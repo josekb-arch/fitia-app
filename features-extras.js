@@ -101,7 +101,8 @@ function openTimeFavorites(meal = defaultMeal()) {
 
 /* ---------- 2) Planificador semanal de comidas (Meal Prep) ---------- */
 const MP_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-function openMealPlanner() {
+function openMealPlanner(manual) {
+  if (window.FitIAMenu && manual !== true) { FitIAMenu.open('semana'); return; }
   feEnsure();
   let selDay = MP_DAYS[(new Date().getDay() + 6) % 7];
   const baseRecs = typeof FIT_RECIPES !== 'undefined' ? FIT_RECIPES : [];

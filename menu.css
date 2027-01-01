@@ -1,0 +1,49 @@
+.fm-root,.fm-root *{box-sizing:border-box}
+.fm-root .seg>button{flex:1}
+#tabbar{grid-template-columns:repeat(6,1fr);padding-left:3px;padding-right:3px}
+#tabbar button{min-width:0;font-size:10.5px}
+.fm-settings>summary,.fm-more>summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);padding:5px 0}
+.fm-check,.fm-mods label{display:flex;align-items:center;gap:8px;font-size:13px;margin:9px 0;line-height:1.35}
+.fm-check input,.fm-mods input,.fm-shop input{accent-color:#8bcf20;width:18px;height:18px;flex:none}
+.fm-mods{display:flex;flex-wrap:wrap;gap:0 12px;margin:7px 0}
+.fm-mods label{margin:5px 0;font-size:12.5px;gap:5px}
+.fm-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.fm-actions>.btn{white-space:normal;text-align:center}
+.fm-light{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;border-radius:99px;padding:3px 8px;white-space:nowrap;flex-shrink:0}
+.fm-light i{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
+.fm-light.green{color:#72dd91;background:rgba(70,200,110,.13)}
+.fm-light.yellow{color:#f4ce63;background:rgba(244,206,99,.13)}
+.fm-light.red{color:#ff8585;background:rgba(255,100,100,.14)}
+[data-theme="light"] .fm-light.green{color:#18743c}
+[data-theme="light"] .fm-light.yellow{color:#825c00}
+[data-theme="light"] .fm-light.red{color:#b42323}
+.fm-meal.eaten{border-color:rgba(110,210,130,.5)}
+.fm-meal.skipped{opacity:.6}
+.fm-meal h3{overflow-wrap:anywhere}
+.fm-table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+.fm-table th{font-size:11px;color:var(--muted);text-align:right;padding:3px 0}
+.fm-table td{padding:6px 0;border-bottom:1px solid var(--line);text-align:right}
+.fm-table td:first-child{text-align:left;color:var(--muted)}
+.fm-table .fm-over{color:#ff8585}
+[data-theme="light"] .fm-table .fm-over{color:#b42323}
+.fm-cost{font-size:12.5px;margin-top:10px;line-height:1.5}
+.fm-legend{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+.fm-days{margin-bottom:12px}
+.fm-days .chip{flex:1;min-width:42px;text-align:center;padding:7px 4px;line-height:1.25}
+.fm-more{margin-top:10px;font-size:13px}
+.fm-more ul{padding-left:20px;line-height:1.7;margin:6px 0}
+.fm-shop{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.fm-shop:last-child{border:0}
+.fm-shop span{flex:1;min-width:0;overflow-wrap:anywhere}
+.fm-shop .done{text-decoration:line-through;opacity:.55}
+.fm-shop b{white-space:nowrap}
+.fm-choice{margin-bottom:8px;white-space:normal;text-align:left}
+.fm-taste{padding:8px 0;border-bottom:1px solid var(--line)}
+.fm-steps{padding-left:20px;line-height:1.6}
+.fm-hub{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fm-hub-item{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:6px;margin:0;min-height:126px;padding:14px}
+.fm-hub-item>span{font-size:25px}
+.fm-hub-item b{font-size:14px}
+.fm-hub-item small{font-size:12px;color:var(--muted);line-height:1.35}
+.fm-rest>.between{align-items:flex-start}
+.fm-rest>.between>b{overflow-wrap:anywhere}
