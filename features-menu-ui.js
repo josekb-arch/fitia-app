@@ -177,6 +177,7 @@ function shopping(p){
  const map=new Map();
  p.days.forEach(d=>d.meals.forEach(m=>{
    if(m.kind==='restaurante'||m.skipped)return;
+   if(p.shoppingSkipEaten&&m.eaten)return;
    (m.baseIngs||[]).forEach(([name,g])=>{
      if(/^agua( natural)?$/i.test(norm(name).trim()))return;
      const key=norm(name).trim();
@@ -184,17 +185,99 @@ function shopping(p){
      map.get(key).grams+=num(g)*num(m.q,1);
    });
  }));
- return [...map.values()].map(x=>({...x,grams:r1(x.grams),cost:C.priceKg(x.name)*x.grams/1000})).sort((a,b)=>a.aisle.localeCompare(b.aisle,'es')||a.name.localeCompare(b.name,'es'));
+ return [...map.values()].map(x=>{
+   const needed=r1(x.grams);
+   const available=Math.max(0,num((p.shoppingHome||{})[x.key]));
+   const grams=r1(Math.max(0,needed-available));
+   return {...x,needed,available,grams,cost:C.priceKg(x.name)*grams/1000};
+ }).sort((a,b)=>a.aisle.localeCompare(b.aisle,'es')||a.name.localeCompare(b.name,'es'));
+}
+function shopAmount(g){return g>=1000?r1(g/1000)+' kg':r0(g)+' g';}
+function fridgeAmount(name){
+ const items=window.FitIAExpiry?FitIAExpiry.list():[];
+ return items.filter(x=>{
+   if(x.date&&x.left<0)return false;
+   const a=norm(x.name).trim(),b=norm(name).trim();
+   return a===b||C.hasIng(name,[x.name]);
+ }).map(x=>{
+   const m=String(x.quantity||'').trim().match(/^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos?|ml|l|litros?)\.?$/i);
+   let grams=null;
+   if(m){grams=Number(m[1].replace(',','.'));if(/^(kg|kilos?|l|litros?)$/i.test(m[2]))grams*=1000;}
+   return {...x,grams};
+ });
 }
 function openShop(p){
  const sh=openSheet('🛒 Lista de compras','<div id="fmShop"></div>');
  const body=$('#fmShop',sh.el);
+ let showHome=false;
  function draw(){
    const items=shopping(p),groups=new Map(),done=p.shoppingDone||(p.shoppingDone={});
-   items.forEach(x=>{if(!groups.has(x.aisle))groups.set(x.aisle,[]);groups.get(x.aisle).push(x);});
-   body.innerHTML='<p class="small muted">'+fmtShort(p.days[0].date)+(p.days.length>1?' – '+fmtShort(p.days[p.days.length-1].date):'')+' · '+items.length+' ingredientes · ~'+money(items.reduce((a,x)=>a+x.cost,0))+' MXN. No incluye comidas fuera.</p>'+
-   (items.length?[...groups].map(([a,xs])=>'<div class="section-title"><h2>'+esc(a)+'</h2></div><div class="card tight">'+xs.map(x=>'<label class="fm-shop"><input type="checkbox" data-shop="'+esc(x.key)+'" '+(done[x.key]?'checked':'')+'><span class="'+(done[x.key]?'done':'')+'">'+esc(x.name)+'</span><b>'+(x.grams>=1000?r1(x.grams/1000)+' kg':r0(x.grams)+' g')+'</b></label>').join('')+'</div>').join(''):'<p class="empty">No hay ingredientes que comprar.</p>');
-   $$('[data-shop]',body).forEach(el=>el.onchange=()=>{done[el.dataset.shop]=el.checked;save();draw();});
+   const home=p.shoppingHome||{},extras=Array.isArray(p.shoppingExtras)?p.shoppingExtras:[];
+   const visible=items.filter(x=>x.grams>0);
+   visible.forEach(x=>{if(!groups.has(x.aisle))groups.set(x.aisle,[]);groups.get(x.aisle).push(x);});
+   const remaining=visible.filter(x=>!done[x.key]);
+   const fridge=items.filter(x=>fridgeAmount(x.name).some(f=>f.grams!=null&&f.grams>0));
+   body.innerHTML='<p class="small muted">'+fmtShort(p.days[0].date)+(p.days.length>1?' – '+fmtShort(p.days[p.days.length-1].date):'')+' · '+visible.length+' ingredientes · ~'+money(visible.reduce((a,x)=>a+x.cost,0))+' MXN. No incluye comidas fuera.</p>'+
+   '<div class="card tight"><label class="fm-check"><input type="checkbox" id="fmSkipEaten" '+(p.shoppingSkipEaten?'checked':'')+'><span>Excluir comidas que ya comí</span></label>'+
+   '<p class="small muted">Total pendiente: ~'+money(remaining.reduce((a,x)=>a+x.cost,0))+' MXN · '+remaining.length+' ingredientes por comprar.</p>'+
+   '<button type="button" class="btn sm" id="fmHomeToggle">'+(showHome?'Ocultar cantidades en casa':'Restar lo que ya tengo en casa')+'</button></div>'+
+   (showHome?'<div class="card tight"><h3>Cantidades que ya tienes</h3><p class="small muted">Escribe los gramos disponibles. Solo se descuentan de esta lista.</p>'+
+   (fridge.length?'<button type="button" class="btn sm block" id="fmUseFridge">Usar cantidades registradas en el refri</button>':'')+
+   items.map(x=>{const f=fridgeAmount(x.name);return '<div class="fm-shop" style="margin-top:10px;gap:8px"><span style="flex:1">'+esc(x.name)+'<small style="display:block;color:var(--muted)">Necesitas '+shopAmount(x.needed)+(f.length?' · En casa: '+esc(f.map(y=>y.name+(y.quantity?' ('+y.quantity+')':'')).join(', ')):'')+'</small></span><div class="row" style="width:125px;flex:none;gap:6px"><input class="inp" style="min-width:0" type="number" inputmode="decimal" min="0" max="100000" step="any" aria-label="Gramos en casa de '+esc(x.name)+'" data-shome="'+esc(x.key)+'" value="'+(home[x.key]?home[x.key]:'')+'" placeholder="0"><small>g</small></div></div>';}).join('')+
+   (Object.keys(home).length?'<button type="button" class="btn sm ghost block" id="fmClearHome" style="margin-top:10px">Quitar todos los descuentos</button>':'')+'</div>':'')+
+   (visible.length?[...groups].map(([a,xs])=>'<div class="section-title"><h2>'+esc(a)+'</h2></div><div class="card tight">'+xs.map(x=>'<label class="fm-shop"><input type="checkbox" data-shop="'+esc(x.key)+'" '+(done[x.key]?'checked':'')+'><span class="'+(done[x.key]?'done':'')+'">'+esc(x.name)+(x.available?'<small style="display:block;color:var(--muted)">Descontados '+shopAmount(Math.min(x.available,x.needed))+' que tienes</small>':'')+'</span><b>'+shopAmount(x.grams)+'</b></label>').join('')+'</div>').join(''):'<p class="empty">No hay ingredientes que comprar.</p>')+
+   (items.some(x=>x.grams===0)?'<p class="small muted">Ya tienes suficiente de: '+esc(items.filter(x=>x.grams===0).map(x=>x.name).join(', '))+'.</p>':'')+
+   '<div class="section-title"><h2>Otros productos</h2></div><div class="card tight">'+
+   extras.map(x=>'<div class="row" style="gap:8px"><label class="fm-shop" style="flex:1"><input type="checkbox" data-sextra="'+esc(x.id)+'" '+(x.done?'checked':'')+'><span class="'+(x.done?'done':'')+'">'+esc(x.name)+'</span></label><button type="button" class="btn sm ghost" data-sremove="'+esc(x.id)+'" aria-label="Quitar '+esc(x.name)+'">✕</button></div>').join('')+
+   '<div class="row" style="gap:6px;margin-top:8px"><input class="inp" id="fmExtra" maxlength="100" placeholder="Ej. servilletas, leche…" aria-label="Agregar otro producto"><button type="button" class="btn sm" id="fmExtraAdd">Agregar</button></div></div>'+
+   '<div class="grid2" style="margin-top:12px"><button type="button" class="btn" id="fmCopyShop">Copiar pendientes</button><button type="button" class="btn primary" id="fmShareShop" '+(navigator.share?'':'hidden')+'>Compartir lista</button></div>';
+   const redraw=()=>{const sc=body.closest('.body');const y=sc?sc.scrollTop:0;draw();if(sc)sc.scrollTop=y;};
+   $$('[data-shop]',body).forEach(el=>el.onchange=()=>{done[el.dataset.shop]=el.checked;save();redraw();});
+   $('#fmSkipEaten',body).onchange=e=>{p.shoppingSkipEaten=e.target.checked;save();redraw();};
+   $('#fmHomeToggle',body).onclick=()=>{showHome=!showHome;redraw();};
+   $$('[data-shome]',body).forEach(el=>el.onchange=()=>{
+     const v=el.value===''?0:Number(el.value);
+     if(!Number.isFinite(v)||v<0||v>100000){toast('Escribe una cantidad válida en gramos');redraw();return;}
+     p.shoppingHome=p.shoppingHome||{};
+     if(v)p.shoppingHome[el.dataset.shome]=v;else delete p.shoppingHome[el.dataset.shome];
+     save();redraw();
+   });
+   if($('#fmUseFridge',body))$('#fmUseFridge',body).onclick=()=>{
+     p.shoppingHome=p.shoppingHome||{};
+     fridge.forEach(x=>p.shoppingHome[x.key]=fridgeAmount(x.name).reduce((a,f)=>a+(f.grams||0),0));
+     save();redraw();toast('Cantidades del refri aplicadas');
+   };
+   if($('#fmClearHome',body))$('#fmClearHome',body).onclick=()=>{p.shoppingHome={};save();redraw();};
+   const addExtra=()=>{
+     const v=$('#fmExtra',body).value.trim();if(!v){toast('Escribe el producto que quieres agregar');return;}
+     p.shoppingExtras=Array.isArray(p.shoppingExtras)?p.shoppingExtras:[];
+     if(p.shoppingExtras.length>=100){toast('La lista alcanzó el máximo de productos');return;}
+     p.shoppingExtras.push({id:uid(),name:v,done:false});save();redraw();
+   };
+   $('#fmExtraAdd',body).onclick=addExtra;
+   $('#fmExtra',body).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();addExtra();}};
+   $$('[data-sextra]',body).forEach(el=>el.onchange=()=>{const x=p.shoppingExtras.find(x=>x.id===el.dataset.sextra);if(x)x.done=el.checked;save();redraw();});
+   $$('[data-sremove]',body).forEach(el=>el.onclick=()=>{p.shoppingExtras=p.shoppingExtras.filter(x=>x.id!==el.dataset.sremove);save();redraw();});
+   const pendingText=()=>{
+     const lines=['Lista de compras · FitIA'];
+     groups.forEach((xs,a)=>{const left=xs.filter(x=>!done[x.key]);if(left.length)lines.push('',' '+a,...left.map(x=>'- '+x.name+': '+shopAmount(x.grams)));});
+     const ex=(p.shoppingExtras||[]).filter(x=>!x.done);
+     if(ex.length)lines.push('',' Otros productos',...ex.map(x=>'- '+x.name));
+     return lines.length===1?'':lines.map(l=>l.startsWith(' ')&&!l.startsWith(' - ')?l.trim():l).join('\n');
+   };
+   $('#fmCopyShop',body).onclick=async()=>{
+     const text=pendingText();if(!text){toast('No quedan productos pendientes');return;}
+     try{await navigator.clipboard.writeText(text);toast('Lista copiada');}
+     catch(_){
+       const copy=openSheet('Copiar lista','<textarea class="inp" rows="12" readonly aria-label="Lista de compras">'+esc(text)+'</textarea>');
+       const ta=$('textarea',copy.el);ta.focus();ta.select();
+     }
+   };
+   $('#fmShareShop',body).onclick=async()=>{
+     const text=pendingText();if(!text){toast('No quedan productos pendientes');return;}
+     try{await navigator.share({title:'Lista de compras',text});}
+     catch(e){if(e.name!=='AbortError')toast('No se pudo compartir. Usa Copiar pendientes.');}
+   };
  }
  draw();
 }
