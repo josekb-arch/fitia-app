@@ -83,3 +83,6 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
 .fm-hub-title{margin:18px 0 10px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 #frBanner{z-index:66}
 .fm-shop input[data-shome]{width:100%;min-width:0;accent-color:#8bcf20}
+
+#coachHub [hidden]{display:none!important}
+#coachHub .fm-hub{margin:0}

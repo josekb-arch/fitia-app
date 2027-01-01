@@ -35,6 +35,14 @@ function context(){
    preferencias:{dieta:cfg.diet,alergias:C.list(cfg.allergies),evita:C.list(cfg.avoid),gusta:C.list(cfg.likes),presupuesto:cfg.budget,refri:window.FitIAFridge&&FitIAFridge.items?FitIAFridge.items():[],despensa:C.list(cfg.pantry)},
    peso:(S.weights||[]).slice().sort((a,b)=>a.d.localeCompare(b.d)).slice(-6),
    medidas:(S.measures||[]).slice().sort((a,b)=>a.d.localeCompare(b.d)).slice(-3),
+   recuperacionYHabitos:{
+     calidadSueno:window.FitIASleep?recent.map(d=>{const x=FitIASleep.details(d);return x?{fecha:d,horas:x.hours,calidad1a5:x.quality}:null;}).filter(Boolean):[],
+     fatiga:Object.entries(S.fatigue||{}).filter(([d])=>recent.includes(d)).map(([d,x])=>({fecha:d,fatiga1a5:x.fatigue,molestiaMuscular1a5:x.sore,dolorAgudo:!!x.pain})),
+     descarga:window.FitIADeload&&FitIADeload.active()?{hasta:FitIADeload.active().end}:null,
+     seriesPorZona:window.FitIAMuscles?Object.fromEntries(FitIAMuscles.analyze().groups.map(g=>[g.label,r1(g.sets)])):null,
+     suplementos:(S.supplements||[]).map(x=>({nombre:x.name,tomadoHoy:!!((S.supplementLog||{})[today]||{})[x.id],porcionesRestantes:x.stock??null})),
+     alimentosPorVencer:window.FitIAExpiry?FitIAExpiry.list().filter(x=>x.date&&x.left<=3).map(x=>({nombre:x.name,fecha:x.date,vencido:x.left<0})):[]
+   },
    boxeo:(S.boxingSessions||[]).slice(-5).map(b=>({fecha:b.d,rounds:b.rounds.map(r=>({segundos:r.seconds,golpes:r.punches}))}))
  };
 }
@@ -121,7 +129,7 @@ document.addEventListener('click',async ev=>{
  else if(a==='clear'){
    if(await confirmBox('¿Borrar la conversación?','Borrar')){generation++;S.chat=[];draft='';save();refresh(false);}
  }else if(a==='context'){
-   openSheet('Datos que usa tu coach','<p class="small muted">Al enviar un mensaje, FitIA comparte con el proveedor de IA configurado un resumen de tu perfil y tus registros recientes. Tus claves y tu ubicación no se incluyen.</p><ul class="fm-steps"><li>Comida, macros y agua de hoy</li><li>Resumen de los últimos 7 días</li><li>Entrenamientos recientes y plan de entrenamiento</li><li>Progresión de peso por ejercicio</li><li>Menú, preferencias, alergias y refri</li><li>Peso y medidas corporales recientes</li></ul>');
+   openSheet('Datos que usa tu coach','<p class="small muted">Al enviar un mensaje, FitIA comparte con el proveedor de IA configurado un resumen de tu perfil y tus registros recientes. Tus claves y tu ubicación no se incluyen.</p><ul class="fm-steps"><li>Comida, macros y agua de hoy</li><li>Resumen de los últimos 7 días</li><li>Entrenamientos recientes y plan de entrenamiento</li><li>Progresión de peso por ejercicio</li><li>Menú, preferencias, alergias y refri</li><li>Peso y medidas corporales recientes</li><li>Sueño, fatiga, suplementos, series por zona y alimentos por vencer</li></ul>');
  }
 });
 document.addEventListener('input',ev=>{if(ev.target.id==='fcInput')draft=ev.target.value;});

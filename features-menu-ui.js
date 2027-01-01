@@ -525,11 +525,38 @@ function openMenu(kind='semana'){
 function hub(){
  const items=[['craving','😋','Tengo antojo de…','Versión fit de lo que quieras comer'],['pick','🍴','¿Qué pido aquí?','Las 3 mejores opciones de un restaurante'],['week','🗓️','Mi menú semanal','Planea tus comidas y lista de compras'],...(C.hubItems||[])];
  const groups=[['Entrenamiento y progreso',['chat','strength','boxing','body','rest','report','muscles','gymcalc']],['Alimentación',['prep','expiry','water','quickfood','week','craving','pick','nearby']],['Recuperación',['sleep','deload']],['Organización',['reminders','supplements','export']]];
- return '<h1>Coach 🧠</h1><p class="sub">Tus herramientas para comer, entrenar y mejorar.</p>'+groups.map(([title,keys])=>{
- const xs=keys.map(k=>items.find(x=>x[0]===k)).filter(Boolean);
- return xs.length?'<h2 class="fm-hub-title">'+title+'</h2><div class="fm-hub">'+xs.map(([a,e,t,d])=>'<button type="button" class="card fm-hub-item" data-fm="'+a+'"><span aria-hidden="true">'+e+'</span><b>'+esc(t)+'</b><small>'+esc(d)+'</small></button>').join('')+'</div>':'';
- }).join('');
+ const fav=Array.isArray(S.coachFavorites)?S.coachFavorites:[];
+ const item=([a,e,t,d],group)=>'<div class="fm-hub-wrap" data-hub-item="'+esc(a)+'" style="position:relative;min-width:0"><button type="button" class="card fm-hub-item" data-fm="'+a+'" style="width:100%;height:100%"><span aria-hidden="true">'+e+'</span><b>'+esc(t)+'</b><small>'+esc(d)+'</small></button>'+
+ '<button type="button" data-hub-fav="'+a+'" aria-label="'+(fav.includes(a)?'Quitar de favoritos: ':'Agregar a favoritos: ')+esc(t)+'" aria-pressed="'+fav.includes(a)+'" style="position:absolute;right:5px;top:5px;width:36px;height:36px;border:0;border-radius:50%;background:transparent;color:var(--acc);font-size:22px;cursor:pointer">'+ (fav.includes(a)?'★':'☆')+'</button></div>';
+ const section=(title,xs)=>xs.length?'<section data-hub-section><h2 class="fm-hub-title">'+title+'</h2><div class="fm-hub">'+xs.map(x=>item(x,title)).join('')+'</div></section>':'';
+ const result='<h1>Coach 🧠</h1><p class="sub">Tus herramientas para comer, entrenar y mejorar.</p><div id="coachHub"><input id="coachHubSearch" class="inp" type="search" placeholder="Buscar una herramienta…" aria-label="Buscar herramientas de Coach" value="'+esc(hubQuery)+'">'+
+ section('⭐ Mis favoritos',fav.map(k=>items.find(x=>x[0]===k)).filter(Boolean))+
+ groups.map(([title,keys])=>section(title,keys.map(k=>items.find(x=>x[0]===k)).filter(Boolean))).join('')+
+ '<p class="empty hidden" id="coachHubEmpty">No hay herramientas que coincidan con tu búsqueda.</p></div>';
+ queueMicrotask(filterHub);return result;
 }
+let hubQuery='';
+function filterHub(){
+ const root=document.getElementById('coachHub');if(!root)return;
+ const q=norm(hubQuery).trim();let count=0;
+ root.querySelectorAll('[data-hub-section]').forEach(sec=>{
+   let visible=0;
+   sec.querySelectorAll('[data-hub-item]').forEach(el=>{
+     const title=sec.querySelector('h2').textContent;
+     const show=!q||q.split(/\s+/).every(w=>norm(el.textContent+' '+title).includes(w));
+     el.hidden=!show;if(show)visible++;
+   });
+   sec.hidden=!visible;count+=visible;
+ });
+ const empty=document.getElementById('coachHubEmpty');if(empty)empty.hidden=!!count;
+}
+document.addEventListener('input',e=>{if(e.target.id==='coachHubSearch'){hubQuery=e.target.value;filterHub();}});
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-hub-fav]');if(!b)return;
+ const k=b.dataset.hubFav,fav=Array.isArray(S.coachFavorites)?S.coachFavorites.slice():[];
+ S.coachFavorites=fav.includes(k)?fav.filter(x=>x!==k):[...fav,k];
+ save();const y=window.scrollY;window.render();filterHub();window.scrollTo({top:y});
+});
 
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-fm]');if(!b||b.disabled)return;
