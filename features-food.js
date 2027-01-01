@@ -302,6 +302,7 @@ function openLabelScanner(prefillBarcode = '') {
 
 /* ===================== #16 RECETAS FIT MEXICANAS ===================== */
 function openFitRecipes() {
+  if (window.FitIARecipes) return window.FitIARecipes.open();
   ffEnsure();
   const list = typeof FIT_RECIPES !== 'undefined' ? FIT_RECIPES : [];
   let cat = 'Todas', q = '';
@@ -530,7 +531,7 @@ function openShoppingList() {
           '<div class="list" style="margin-bottom:10px">' + items.map(it =>
             '<div class="item" style="cursor:pointer" data-stog="' + it.id + '">' +
               '<div class="ico">' + (it.done ? '✅' : '⬜') + '</div>' +
-              '<div class="grow"><b style="' + (it.done ? 'text-decoration:line-through;opacity:.55' : '') + '">' + esc(it.name) + '</b></div>' +
+              '<div class="grow"><b style="' + (it.done ? 'text-decoration:line-through;opacity:.55' : '') + '">' + esc(it.name) + (it.grams ? ' · ' + r0(it.grams) + ' g' : '') + '</b></div>' +
               '<button class="btn sm ghost" data-sdel="' + it.id + '" style="color:var(--red)">✕</button>' +
             '</div>'
           ).join('') + '</div>'

@@ -451,3 +451,44 @@ body #sheetRoot .sheet.swap-sheet{z-index:73}
 .wk-thumbs{display:flex;gap:8px;margin-top:8px;overflow:hidden}
 .wk-bottom{display:grid;gap:8px;margin:12px 0}
 .wk-ex>.grow>b{white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+
+/* FitIA v2.0.3: recetas */
+.rx-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rx-cats{margin-bottom:10px}
+.rx-filters{border:1px solid var(--line);border-radius:12px;padding:10px;margin:10px 0;background:var(--card)}
+.rx-filters summary{cursor:pointer;font-weight:700}
+.rx-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.rx-filter-grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;min-width:0}
+.rx-filter-grid .inp{width:100%;min-width:0}
+.rx-list{display:grid;gap:8px}
+.rx-item{display:flex;align-items:center;border:1px solid var(--line);background:var(--card);border-radius:14px;overflow:hidden;min-width:0}
+.rx-open{display:flex;align-items:center;gap:10px;flex:1;min-width:0;padding:8px;border:0;background:none;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.rx-open .rx-photo,.rx-open .rx-card{width:88px;height:88px;flex:0 0 88px;border-radius:10px}
+.rx-photo{object-fit:cover;display:block}
+.rx-card{display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;overflow:hidden;position:relative}
+.rx-card>span{font-size:38px;filter:drop-shadow(0 3px 4px #0005)}
+.rx-photo.rx-large,.rx-card.rx-large{width:100%;height:200px;border-radius:14px}
+.rx-card.rx-large>span{font-size:76px}
+.rx-card small{margin-top:8px;letter-spacing:.06em}
+.rx-info{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.rx-info b{font-size:14px;line-height:1.25;overflow-wrap:anywhere}
+.rx-info small{color:var(--muted);font-size:11px;line-height:1.2}
+.rx-info>span{font-size:12px;color:var(--muted)}
+.rx-info strong{color:var(--acc)}
+.rx-heart{border:0;background:none;color:inherit;font-size:25px;padding:10px 9px;cursor:pointer;flex:0 0 auto}
+.rx-heart.on{color:#ff6b81}
+.rx-title{font-size:21px;margin:12px 0 3px;overflow-wrap:anywhere}
+.rx-en{font-size:13px}
+.rx-nutri{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px;text-align:center}
+.rx-nutri div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rx-nutri b{font-size:15px}
+.rx-nutri span{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+.rx-scale{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.rx-scale input{width:70px;text-align:center}
+#rxIngredients .item .grow b{white-space:normal;overflow-wrap:anywhere}
+#rxIngredients .item>div:last-child{flex-shrink:0}
+.rx-steps{padding-left:22px;line-height:1.5;font-size:14px}
+.rx-steps li{margin-bottom:8px}
+.rx-credit{margin:14px 0 4px;overflow-wrap:anywhere;font-size:11px}
+.rx-credit a{color:inherit;text-decoration:underline}
+#rxRoot [data-rx-open]:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}

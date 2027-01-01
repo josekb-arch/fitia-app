@@ -104,13 +104,16 @@ const MP_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'
 function openMealPlanner() {
   feEnsure();
   let selDay = MP_DAYS[(new Date().getDay() + 6) % 7];
-  const recs = typeof FIT_RECIPES !== 'undefined' ? FIT_RECIPES : [];
+  const baseRecs = typeof FIT_RECIPES !== 'undefined' ? FIT_RECIPES : [];
+  const recs = window.FitIARecipes ? baseRecs.concat(FitIARecipes.plannerRecipes().filter(r => !baseRecs.some(b => b.id === r.id))) : baseRecs;
+  const pm = k => window.FitIARecipes ? FitIARecipes.servings(selDay, k) : 1;
   const sh = openSheet('🗓️ Planificador semanal de comidas', '<div id="mpBody"></div>');
   const body = $('#mpBody', sh.el);
 
   const autoFillWeek = () => {
-    const byCat = (c) => recs.filter(r => r.cat === c);
+    const byCat = (c) => baseRecs.filter(r => r.cat === c);
     const des = byCat('Desayuno'), com = byCat('Comida'), cen = byCat('Cena'), snk = byCat('Snacks');
+    if (window.FitIARecipes) FitIARecipes.clearServings();
     MP_DAYS.forEach((day, i) => {
       S.mealPlanner[day] = {
         desayuno: des[i % des.length]?.id || '',
@@ -125,8 +128,8 @@ function openMealPlanner() {
   const draw = () => {
     const plan = S.mealPlanner[selDay] || {};
     const slotRec = (k) => recs.find(r => r.id === plan[k]);
-    const dayTotalsK = MEALS.reduce((a, [k]) => a + (slotRec(k)?.k || 0), 0);
-    const dayTotalsP = MEALS.reduce((a, [k]) => a + (slotRec(k)?.p || 0), 0);
+    const dayTotalsK = MEALS.reduce((a, [k]) => a + (slotRec(k)?.k || 0) * pm(k), 0);
+    const dayTotalsP = MEALS.reduce((a, [k]) => a + (slotRec(k)?.p || 0) * pm(k), 0);
 
     body.innerHTML =
       '<div class="chips" style="margin-bottom:10px">' + MP_DAYS.map(d => '<button class="chip ' + (d === selDay ? 'on' : '') + '" data-mpd="' + d + '">' + d.slice(0, 3) + '</button>').join('') + '</div>' +
@@ -142,6 +145,7 @@ function openMealPlanner() {
           '<select class="inp" data-mpsel="' + k + '" style="margin-top:6px"><option value="">— Elegir receta —</option>' +
             recs.map(r => '<option value="' + r.id + '"' + (plan[k] === r.id ? ' selected' : '') + '>' + esc(r.name) + ' (' + r.k + ' kcal · P ' + r.p + 'g)</option>').join('') +
           '</select>' +
+            (chosen && window.FitIARecipes ? '<div class="small muted" style="margin-top:6px">' + r1(pm(k)) + ' porción(es)</div>' : '') +
         '</div>';
       }).join('');
 
@@ -151,7 +155,7 @@ function openMealPlanner() {
       const ings = [];
       MP_DAYS.forEach(d => {
         const p = S.mealPlanner[d] || {};
-        MEALS.forEach(([k]) => { const r = recs.find(x => x.id === p[k]); if (r) r.ings.forEach(ig => ings.push(ig.n)); });
+        MEALS.forEach(([k]) => { const r = recs.find(x => x.id === p[k]); if (r) r.ings.forEach(ig => { if (ig.n !== 'Agua natural') ings.push(ig.label || ig.n); }); });
       });
       if (!ings.length) { toast('Primero elige o auto-llena algunas comidas'); return; }
       if (typeof addIngredientsToShopping === 'function') addIngredientsToShopping(ings);
@@ -160,12 +164,14 @@ function openMealPlanner() {
     $$('[data-mpsel]', sh.el).forEach(sel => sel.onchange = () => {
       if (!S.mealPlanner[selDay]) S.mealPlanner[selDay] = {};
       S.mealPlanner[selDay][sel.dataset.mpsel] = sel.value;
+      if (window.FitIARecipes) FitIARecipes.clearServings(selDay, sel.dataset.mpsel);
       save(); draw();
     });
     $$('[data-mplog]', sh.el).forEach(b => b.onclick = () => {
-      const r = slotRec(b.dataset.mplog);
+      const k = b.dataset.mplog, r = slotRec(k);
       if (!r) return;
-      addFoodEntry(dkey(), { id: uid(), name: r.name, meal: b.dataset.mplog, portion: '1 porción (' + r.g + ' g)', grams: r.g, kcal: r.k, p: r.p, c: r.c, f: r.f, fi: r.fi, az: r.az, na: r.na });
+      const m = pm(k);
+      addFoodEntry(dkey(), { id: uid(), name: r.name, meal: k, portion: r1(m) + ' porción(es) (' + r0(r.g * m) + ' g)', grams: r0(r.g * m), kcal: r0(r.k * m), p: r1(r.p * m), c: r1(r.c * m), f: r1(r.f * m), fi: r1(r.fi * m), az: r1(r.az * m), na: r0(r.na * m) });
       if (typeof window.fitiaAddXP === 'function') window.fitiaAddXP('food', { count: 1 });
       toast(r.name + ' registrada hoy ✅');
     });
