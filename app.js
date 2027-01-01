@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.19';
+const APP_VERSION = '2.0.20';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -376,6 +376,7 @@ function viewHoy() {
   h += summaryCard(d);
   h += '<div class="quick"><button data-act="food-add" data-meal="' + defaultMeal() + '"><span class="e">🍽️</span>Comida</button><button data-act="train-pick"><span class="e">▶️</span>Entrenar</button><button data-act="open-timer"><span class="e">⏱️</span>Timer</button><button data-act="open-combos"><span class="e">🥊</span>Combos</button></div>';
   h += waterCard(d);
+  if (window.FitIAWater) h += '<button type="button" class="btn sm ghost block" data-fm="water" style="margin-bottom:12px">💧 Mis botellas y otras cantidades</button>';
   h += '<div class="card"><div class="between"><h3>🏋️ Entrenamiento de hoy</h3><button class="link" data-act="tab" data-tab="rutinas">Ver rutinas</button></div>';
   if (todayW.length) h += '<div class="list">' + todayW.map(w => '<div class="item"><div class="ico">✅</div><div class="grow"><b>' + esc(w.name) + '</b><span>' + w.minutes + ' min · ' + (w.exercises || []).length + ' ejercicios</span></div><div class="kcal">' + r0(w.kcal) + '<small>kcal</small></div></div>').join('') + '</div>';
   else h += '<div class="empty">Todavía no registras entreno hoy.</div>' + (nextRoutine ? '<button class="btn primary block" data-act="train-start" data-id="' + nextRoutine.id + '">▶️ Entrenar ahora: ' + esc(nextRoutine.name) + '</button>' : '<button class="btn block" data-act="tab" data-tab="rutinas">Crear mi primera rutina</button>');
@@ -2114,6 +2115,7 @@ function drawTrain() {
     '<div class="card"><div class="between"><div class="row"><span style="font-size:30px">' + (info ? info.i : '🏋️') + '</span><div><h2 style="font-size:19px">' + esc(e.name) + '</h2><div class="small muted">' + (info ? info.m + ' · ' + info.e : 'Ejercicio personalizado') + (e.group ? ' · <span class="tag">' + esc(e.group) + '</span>' : '') + '</div></div></div>' + (info ? '<button class="icon-btn" data-act="ex-detail" data-n="' + esc(e.name) + '">ℹ️</button>' : '') + '</div>' +
     (pr ? '<div class="small muted" style="margin-top:6px">🏆 Récord: ' + esc(prText(pr)) + '</div>' : '') +
     (window.FitIAStrength ? FitIAStrength.trainHtml(e) : '') +
+    (window.FitIAWater ? FitIAWater.widget('train') : '') +
     typeSelect(e.type) +
     '<div>' + e.sets.map((s, i) => '<div class="train-set ' + (s.done ? 'done' : '') + '" data-s="' + i + '"><div class="between"><b>' + (e.type === 'rounds' ? 'Round ' : 'Serie ') + (i + 1) + '</b><div class="row" style="gap:6px">' +
       '<button class="btn sm ' + (s.done ? 'primary' : '') + '" data-done>' + (s.done ? '✓ Hecha' : '✓ Completar') + '</button>' +
