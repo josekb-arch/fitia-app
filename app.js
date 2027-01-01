@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.8';
+const APP_VERSION = '2.0.9';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1997,10 +1997,11 @@ function openCombos() {
 /* ===================== entrenar ahora ===================== */
 let TRAIN = null;
 let WORK = null;
-function trainingExercise(src) {
+function trainingExerciseBase(src) {
   const e = normalizePlan(copyData(src));
   return { name: e.name, type: e.type, rest: e.rest === '' || e.rest == null ? 60 : positive(e.rest), group: e.group || '', target: src.reps || '', notes: e.notes || '', timeUnit: timeUnitOf(e), distUnit: distUnitOf(e), sets: planToSets(e, false) };
 }
+function trainingExercise(src) { const e = trainingExerciseBase(src); return window.FitIAStrength ? FitIAStrength.prepare(e, src) : e; }
 function startTraining(id, transient = null) {
   const r = transient || S.routines.find(x => x.id === id); if (!r) return;
   if (TRAIN && $('#trainScreen')) { toast('Termina o sal del entrenamiento actual'); showTrain(); return; }
@@ -2104,6 +2105,7 @@ function drawTrain() {
     workHtml +
     '<div class="card"><div class="between"><div class="row"><span style="font-size:30px">' + (info ? info.i : '🏋️') + '</span><div><h2 style="font-size:19px">' + esc(e.name) + '</h2><div class="small muted">' + (info ? info.m + ' · ' + info.e : 'Ejercicio personalizado') + (e.group ? ' · <span class="tag">' + esc(e.group) + '</span>' : '') + '</div></div></div>' + (info ? '<button class="icon-btn" data-act="ex-detail" data-n="' + esc(e.name) + '">ℹ️</button>' : '') + '</div>' +
     (pr ? '<div class="small muted" style="margin-top:6px">🏆 Récord: ' + esc(prText(pr)) + '</div>' : '') +
+    (window.FitIAStrength ? FitIAStrength.trainHtml(e) : '') +
     typeSelect(e.type) +
     '<div>' + e.sets.map((s, i) => '<div class="train-set ' + (s.done ? 'done' : '') + '" data-s="' + i + '"><div class="between"><b>' + (e.type === 'rounds' ? 'Round ' : 'Serie ') + (i + 1) + '</b><div class="row" style="gap:6px">' +
       '<button class="btn sm ' + (s.done ? 'primary' : '') + '" data-done>' + (s.done ? '✓ Hecha' : '✓ Completar') + '</button>' +
@@ -2232,7 +2234,7 @@ async function finishTraining() {
     const done = TRAIN.ex.filter(x => x.sets.some(s => s.done));
     if (!done.length && !(await confirmBox('No marcaste ninguna serie. ¿Guardar de todos modos?', 'Guardar'))) return;
     const before = personalRecords();
-    const exercises = TRAIN.ex.map(x => ({ name: x.name, type: x.type, rest: x.rest, notes: x.notes || '', sets: x.sets.map(cleanSet), ...(x.met ? { met: x.met } : {}) }));
+    const exercises = TRAIN.ex.map(x => ({ name: x.name, type: x.type, ...(x.targetReps ? { target: x.targetReps } : {}), rest: x.rest, notes: x.notes || '', sets: x.sets.map(cleanSet), ...(x.met ? { met: x.met } : {}) }));
     const met = weightedMet(done.length ? exercises.map(x => ({ ...x, sets: x.sets.filter(s => s.done) })) : exercises.map(x => ({ ...x, sets: x.sets.map(s => ({ ...s, done: true })) })));
     const w = { id: uid(), d: dkey(), t: new Date().toTimeString().slice(0, 5), name: TRAIN.name, minutes, kcal: r0(estimateKcal(met, minutes, S.profile.weight)), exercises };
     S.workouts.push(w); save();
@@ -2841,6 +2843,7 @@ function viewProgreso() {
   let h = '<h1>Progreso</h1><p class="sub">Peso, medidas, hábitos, fotos y logros.</p>';
   h += '<div class="seg" style="margin-bottom:12px;overflow-x:auto">' + [['peso', 'Peso'], ['cuerpo', 'Cuerpo'], ['fotos', 'Fotos'], ['logros', 'Logros'], ['calendario', 'Calendario']].map(([k, l]) => '<button data-act="ptab" data-k="' + k + '" class="' + (P_TAB === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
   h += '<div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:6px"><button class="btn sm primary" data-act="open-weekly-balance">📊 Balance</button><button class="btn sm" data-act="share-story">✨ Historia IG</button><button class="btn sm" data-act="open-prs">🏆 Récords</button><button class="btn sm" data-act="open-challenges30">🎯 Retos</button><button class="btn sm" data-act="open-photo-compare">🖼️ Antes/Después</button><button class="btn sm" data-act="open-mood">🧠 Ánimo</button><button class="btn sm" data-act="open-levels">⚡ Nivel</button><button class="btn sm" data-act="open-extra-badges">🏅 +14 Insignias</button><button class="btn sm" data-act="open-pdf">📄 PDF</button></div>';
+  if (window.FitIAStrength) h += '<div class="grid2" style="margin-bottom:12px"><button class="btn sm" data-fm="strength">🏋️ Fuerza por ejercicio</button><button class="btn sm" data-fm="body">📏 Medidas corporales</button></div>';
   if (P_TAB === 'peso') h += pesoHtml();
   else if (P_TAB === 'cuerpo') h += cuerpoHtml();
   else if (P_TAB === 'fotos') h += '<div id="photosBox"><div class="empty">Cargando fotos…</div></div>';
