@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.12';
+const APP_VERSION = '2.0.13';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1894,17 +1894,24 @@ function pill() {
   else p.classList.add('hidden');
 }
 $('#timerPill').onclick = () => { if (T.mode === 'train' && TRAIN) showTrain(); else if (T.mode === 'box') openBoxTimer(true); else openRestTimer(true); };
-function stopTick() { clearInterval(T.iv); T.iv = null; }
+let naturalTimerEnd = false;
+function stopTick() { clearInterval(T.iv); T.iv = null; if (window.FitIARest && !naturalTimerEnd) FitIARest.stopped(); }
 function startTick(onEnd) {
   stopTick(); T.running = true; T.adjust = 0;
   const started = Date.now(); const startLeft = T.left;
   T.iv = setInterval(() => {
     T.left = startLeft + (T.adjust || 0) - Math.round((Date.now() - started) / 1000);
     if (T.combos && T.phase === 'ROUND') { T.comboT++; if (T.comboT >= T.comboEvery) { T.comboT = 0; nextCombo(); } }
-    if (T.left <= 3 && T.left > 0) beep(660, 90);
-    if (T.left <= 0) { stopTick(); T.running = false; onEnd(); }
+    if (window.FitIARest && FitIARest.isRest()) FitIARest.update(started + (startLeft + (T.adjust || 0)) * 1000);
+    else if (T.left <= 3 && T.left > 0 && T.lastBeep !== started + ':' + T.left) { T.lastBeep = started + ':' + T.left; beep(660, 90); }
+    if (T.left <= 0) {
+      T.running = false;
+      naturalTimerEnd = true; stopTick(); naturalTimerEnd = false;
+      onEnd();
+    }
     updateTimerUI(); pill();
   }, 250);
+  if (window.FitIARest) setTimeout(() => { if (T.running && T.iv) FitIARest.update(started + (startLeft + (T.adjust || 0)) * 1000); }, 0);
   pill();
 }
 function updateTimerUI() {
@@ -1921,13 +1928,13 @@ function openRestTimer(keep) {
   m.innerHTML = '<div class="inner"><div class="between"><h2>⏱️ Descanso</h2><button class="x" id="tclose">✕</button></div><div style="margin-top:40px"><div class="phase" id="tPhase">DESCANSO</div><div class="bigtime" id="tDisplay">' + fmtT(T.left) + '</div></div>' +
     '<div class="chips" style="justify-content:center;margin-top:20px">' + [30, 45, 60, 90, 120, 180].map(s => '<button class="chip" data-s="' + s + '">' + s + ' s</button>').join('') + '</div>' +
     '<div class="row" style="margin-top:16px"><button class="btn" id="tm10">−10 s</button><button class="btn primary block" id="tToggle">▶️ Iniciar</button><button class="btn" id="tp10">+10 s</button></div>' +
-    '<button class="btn block" id="tBox" style="margin-top:10px">🥊 Cambiar a rounds de box</button></div>';
+    '<button class="btn block" type="button" data-fm="rest" style="margin-top:10px">🔔 Sonido, vibración y pantalla</button><button class="btn block" id="tBox" style="margin-top:10px">🥊 Cambiar a rounds de box</button></div>';
   $('#modalRoot').innerHTML = ''; document.body.appendChild(m);
-  const done = () => { beep(990, 400); vibrate([200, 100, 200]); speak('Descanso terminado'); T.phase = '¡LISTO!'; updateTimerUI(); pill(); };
+  const done = () => { finishRestAlert(); T.phase = '¡LISTO!'; updateTimerUI(); pill(); };
   $('#tclose', m).onclick = () => { m.remove(); if (!T.running) T.mode = null; pill(); };
   $$('.chip', m).forEach(c => c.onclick = () => { stopTick(); T.running = false; T.left = T.restPreset = +c.dataset.s; T.phase = 'DESCANSO'; updateTimerUI(); });
-  $('#tm10', m).onclick = () => { T.left = Math.max(0, T.left - 10); updateTimerUI(); };
-  $('#tp10', m).onclick = () => { T.left += 10; updateTimerUI(); };
+  $('#tm10', m).onclick = () => { const next = Math.max(0, T.left - 10); if (T.running) T.adjust = (T.adjust || 0) + next - T.left; T.left = next; updateTimerUI(); };
+  $('#tp10', m).onclick = () => { if (T.running) T.adjust = (T.adjust || 0) + 10; T.left += 10; updateTimerUI(); };
   $('#tToggle', m).onclick = () => { if (T.running) { stopTick(); T.running = false; updateTimerUI(); pill(); } else { if (T.left <= 0) T.left = T.restPreset || 60; T.phase = 'DESCANSO'; startTick(done); updateTimerUI(); } };
   $('#tBox', m).onclick = () => { m.remove(); openBoxTimer(); };
   updateTimerUI();
@@ -2219,9 +2226,10 @@ function liveFields(e, s) {
   return flexibleFields(s, e.type, { units: e, perSet: true, open: !!s._open }) +
     '<button class="btn block sm countdown-btn" data-countdown ' + (((positive(s.time) > 0 || repTimer) && !s.done) ? '' : 'hidden') + '>⏱ ' + (WORK && WORK.s === s ? 'Cuenta regresiva en curso' : repTimer ? 'Iniciar serie · ' + fmtDur(cxTrainWork(e, s)) : 'Iniciar cuenta regresiva') + '</button>';
 }
+function finishRestAlert() { if (window.FitIARest && (T.mode === 'rest' || T.phase === 'DESCANSO')) FitIARest.complete(); else { beep(990, 400); vibrate([200, 100, 200]); speak(T.mode === 'train' && T.phase !== 'DESCANSO' ? '' : 'Descanso terminado'); } }
 function startRestInTrain(sec) {
   T.mode = 'train'; T.phase = 'DESCANSO'; T.rounds = 0; T.left = sec; T.combos = false;
-  startTick(() => { beep(990, 400); vibrate([200, 100, 200]); speak('Descanso terminado'); pill(); if ($('#trainScreen')) drawTrain(); });
+  startTick(() => { finishRestAlert(); pill(); if ($('#trainScreen')) drawTrain(); });
 }
 let finishingTrain = false;
 async function finishTraining() {
