@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.24';
+const APP_VERSION = '2.0.25';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -369,6 +369,7 @@ function viewHoy() {
   h += profileBanner();
   h += qrButton();
   h += backupReminderHtml();
+  if (window.FitIARecoverTrain) h += FitIARecoverTrain.home();
   if (window.FitIAExpiry) h += FitIAExpiry.home();
   if (typeof isVacationDay === 'function' && isVacationDay(d)) h += '<div class="card tight" style="border-color:var(--cyan);margin-bottom:10px"><div class="between"><span>🌴 <b>Modo pausa activo</b> · racha protegida</span><button class="btn sm ghost" data-act="open-vacation">Ver</button></div></div>';
   if (typeof xpSummaryCard === 'function') h += xpSummaryCard();
@@ -2255,6 +2256,7 @@ async function finishTraining() {
     const newPRs = improvedRecords(before, after, w);
     stopWork(); stopTick(); T.running = false; T.mode = null; pill();
     TRAIN = null; $('#trainScreen')?.remove();
+    if (window.FitIARecoverTrain) FitIARecoverTrain.reset();
     checkBadges(); render();
     workoutSummary(w, newPRs);
   } finally { finishingTrain = false; }
@@ -3067,7 +3069,7 @@ function openSettings() {
   $$('[data-rem]', sh.el).forEach(i => i.onchange = () => { rm.comida[+i.dataset.rem] = i.value; save(); });
   $('#remAgua', sh.el).onchange = (e) => { rm.aguaCada = num(e.target.value, 2); save(); };
   $('#remTrain', sh.el).onchange = (e) => { rm.entrenar = e.target.value; save(); };
-  $('#delAll', sh.el).onclick = async () => { if (await confirmBox('¿Borrar todos tus datos de FitIA? Esto no se puede deshacer. Exporta antes si quieres guardarlos.', 'Borrar todo')) { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_APIKEY); localStorage.removeItem(LS_GEMINI_KEY); try { const cc = cloudCfg(); cloudSaveCfg({ on: false, photos: cc.photos === true }); } catch (e) { } localStorage.removeItem(LS_FDC); clearTimeout(mirrorTimer); mirrorTimer = null; await flushMirror().catch(() => {}); try { await LOCAL_MIRROR.run('readwrite', null); } catch (e) { } try { await IDB.clear(); } catch (e) { } S = DEFAULTS(); await LOCAL_MIRROR.run('readwrite', null).catch(() => {}); closeAllSheets(); render(); toast('Datos borrados'); } };
+  $('#delAll', sh.el).onclick = async () => { if (await confirmBox('¿Borrar todos tus datos de FitIA? Esto no se puede deshacer. Exporta antes si quieres guardarlos.', 'Borrar todo')) { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_APIKEY); localStorage.removeItem(LS_GEMINI_KEY); try { const cc = cloudCfg(); cloudSaveCfg({ on: false, photos: cc.photos === true }); } catch (e) { } localStorage.removeItem(LS_FDC); clearTimeout(mirrorTimer); mirrorTimer = null; await flushMirror().catch(() => {}); try { await LOCAL_MIRROR.run('readwrite', null); } catch (e) { } try { await IDB.clear(); } catch (e) { } if (window.FitIARecoverTrain) { TRAIN = null; FitIARecoverTrain.reset(); } S = DEFAULTS(); await LOCAL_MIRROR.run('readwrite', null).catch(() => {}); closeAllSheets(); render(); toast('Datos borrados'); } };
   $('#fitiaUpdate', sh.el).onclick = (ev) => fitiaForceUpdate(ev.currentTarget);
 }
 
@@ -4061,7 +4063,7 @@ function importData(e) {
         if (previousRaw === null) localStorage.removeItem(LS_KEY); else localStorage.setItem(LS_KEY, previousRaw);
         throw err;
       }
-      S = restored;
+      S = restored; if (window.FitIARecoverTrain) { FitIARecoverTrain.reset(); }
       await flushMirror();
       closeAllSheets(); render(); requestPersistence(); toast('Respaldo restaurado');
     } catch (err) { console.warn(err); toast('Hubo un problema al restaurar el respaldo'); }
