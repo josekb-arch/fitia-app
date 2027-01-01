@@ -27,11 +27,11 @@ const core=groups[2][1].map(x=>x[0]);
 const lower=groups[3][1].map(x=>x[0]);
 const expand={
  bp_upper:[...chest,'bp_upper_back','bp_lats','bp_delt_front','bp_delt_side','bp_delt_rear','bp_biceps','bp_triceps'],
- bp_lower:['bp_quads','bp_hams','bp_glutes','bp_glute_med','bp_adductors','bp_abductors','bp_calves','bp_tibialis','bp_hips'],
- bp_full:['bp_quads','bp_chest_mid','bp_upper_back','bp_hams','bp_delt_side','bp_abs'],
- bp_push:['bp_chest_mid','bp_chest_up','bp_chest_low','bp_delt_front','bp_delt_side','bp_triceps'],
- bp_pull:['bp_lats','bp_upper_back','bp_delt_rear','bp_biceps','bp_traps','bp_forearm'],
- bp_legs:['bp_quads','bp_hams','bp_adductors','bp_calves','bp_tibialis','bp_hips'],
+ bp_lower:['bp_quads','bp_glutes','bp_hams','bp_glute_med','bp_adductors','bp_abductors','bp_calves','bp_tibialis','bp_hips'],
+ bp_full:['bp_chest_mid','bp_quads','bp_upper_back','bp_delt_side','bp_glutes','bp_hams','bp_biceps','bp_triceps','bp_abs','bp_chest_up','bp_lats','bp_calves','bp_chest_low','bp_delt_front','bp_traps','bp_obliques','bp_glute_med','bp_adductors','bp_forearm','bp_lower_back','bp_deep','bp_abductors','bp_delt_rear','bp_hips','bp_tibialis','bp_neck'],
+ bp_push:['bp_chest_mid','bp_delt_front','bp_triceps','bp_chest_up','bp_delt_side','bp_chest_low'],
+ bp_pull:['bp_lats','bp_biceps','bp_upper_back','bp_traps','bp_lower_back','bp_forearm'],
+ bp_legs:['bp_quads','bp_glutes','bp_hams','bp_calves','bp_glute_med','bp_adductors','bp_abductors','bp_tibialis','bp_hips'],
  pecho:chest,
  espalda:['bp_upper_back','bp_lats','bp_lower_back'],
  piernas:lower,
@@ -39,8 +39,14 @@ const expand={
  hombro:['bp_delt_front','bp_delt_side','bp_delt_rear'],
  abdomen:core
 };
-expand.bp_upper=[...upper];
+expand.bp_upper=['bp_chest_mid','bp_lats','bp_delt_side','bp_biceps','bp_triceps','bp_chest_up','bp_upper_back','bp_delt_front','bp_delt_rear','bp_chest_low','bp_traps','bp_lower_back','bp_forearm','bp_neck'];
+expand.piernas=['bp_quads','bp_glutes','bp_hams','bp_calves','bp_glute_med','bp_adductors','bp_abductors','bp_tibialis','bp_hips'];
+expand.full=expand.bp_full;
 const presets={
+ pecho:{label:'Pecho completo',focus:['bp_chest_up','bp_chest_mid','bp_chest_low']},
+ trenSuperior:{label:'Tren superior',focus:['bp_upper']},
+ completo:{label:'Cuerpo completo',focus:['bp_full']},
+ trenInferior:{label:'Tren inferior',focus:['bp_lower']},
  brazos:{label:'Brazos',focus:['bp_biceps','bp_triceps','bp_forearm']},
  pierna:{label:'Pierna completa',focus:['bp_quads','bp_hams','bp_glutes','bp_glute_med','bp_calves']},
  ppl:{label:'Push / Pull / Legs',focus:['bp_push','bp_pull','bp_legs']},
@@ -52,7 +58,7 @@ const presets={
  postura:{label:'Postura',focus:['bp_mobility','bp_upper_back','bp_delt_rear','bp_traps','bp_deep']}
 };
 const labels=Object.fromEntries(groups.flatMap(([,a])=>a));
-const legacy=[['pecho','Pecho (general)'],['espalda','Espalda (general)'],['piernas','Piernas (general)'],['brazos','Brazos (general)'],['hombro','Hombros (general)'],['abdomen','Core (general)'],['full','Full body']];
+const legacy=[['pecho','Pecho'],['espalda','Espalda (general)'],['piernas','Piernas (general)'],['brazos','Brazos (general)'],['hombro','Hombros (general)'],['abdomen','Core (general)'],['full','Full body']];
 const legacyLabels=Object.fromEntries(legacy);
 const label=k=>labels[k]||legacyLabels[k]||k;
 const isDetail=k=>typeof k==='string'&&k.startsWith('bp_')&&Object.prototype.hasOwnProperty.call(labels,k);
@@ -130,13 +136,18 @@ function tags(e){
     k={Pecho:'bp_chest_mid',Espalda:'bp_upper_back',Hombros:'bp_delt_front',Piernas:'bp_quads',Glúteos:'bp_glutes',Brazos:'bp_biceps',Core:'bp_abs',Calistenia:'bp_deep'}[e.m]||'bp_full';
    }
    out=[k];
+   if(e.m==='Pecho'&&!chest.includes(k)){
+    const baseName=b||n;
+    const ck=/declin/.test(baseName)?(/lagartija/.test(baseName)?'bp_chest_up':'bp_chest_low'):/inclin/.test(baseName)?(/lagartija/.test(baseName)?'bp_chest_low':'bp_chest_up'):'bp_chest_mid';
+    out.unshift(ck);
+   }
   }
  }
  cache.set(e,out);return out;
 }
 function matches(e,k){
  const t=tags(e);
- if(k==='bp_full')return t.some(x=>upper.includes(x)||lower.includes(x)||core.includes(x));
+ if(k==='full'||k==='bp_full')return t.some(x=>upper.includes(x)||lower.includes(x)||core.includes(x));
  const p=partsOf(k);
  return t.some(x=>p.includes(x));
 }
@@ -155,12 +166,13 @@ function html(selected,extra=true){
  Object.entries(presets).map(([k,p])=>'<button type="button" class="chip bp-preset '+(same(p.focus)?'on':'')+'" data-bp-preset="'+k+'">'+esc(p.label)+'</button>').join('')+
  '</div><div class="bp-selected"><span class="small"><b>'+selected.length+' seleccionada'+(selected.length===1?'':'s')+'</b>'+(selected.length?': '+esc(selected.map(k=>String(label(k)).replace(/^[^A-Za-zÁÉÍÓÚáéíóú]+/,'')).join(', ')):'')+'</span>'+
  (selected.length?'<button type="button" class="chip" data-bp-clear="1">Limpiar</button>':'')+'</div>';
+ h+='<div class="bp-general" style="margin-top:10px"><div class="small muted" style="margin-bottom:6px">Zonas generales</div><div class="chips qr-chips">'+legacy.filter(([k])=>k!=='full').map(([k,l])=>chip(k,l)).join('')+'</div></div>';
  for(const [title,list] of groups){
   const visible=list.filter(([k])=>extra||!['caminar','airelibre'].includes(k));
   const count=visible.filter(([k])=>selected.includes(k)).length;
-  h+='<details class="bp-group" data-bp-group="'+esc(title)+'" '+((title==='Agrupaciones'||count)?'open':'')+'><summary>'+esc(title)+(count?' <span class="muted">('+count+')</span>':'')+'</summary><div class="chips qr-chips">'+visible.map(([k,l])=>chip(k,l)).join('')+'</div></details>';
+  h+='<details class="bp-group" data-bp-group="'+esc(title)+'" '+((title==='Agrupaciones'||title==='Tren superior'||count)?'open':'')+'><summary>'+esc(title)+(count?' <span class="muted">('+count+')</span>':'')+'</summary><div class="chips qr-chips">'+visible.map(([k,l])=>chip(k,l)).join('')+'</div></details>';
  }
- const old=selected.filter(k=>legacyLabels[k]);
+ const old=selected.filter(k=>k==='full');
  if(old.length)h+='<div class="chips qr-chips" style="margin-top:8px">'+old.map(k=>chip(k,legacyLabels[k])).join('')+'</div>';
  return h+'</div>';
 }
@@ -186,9 +198,10 @@ function bind(root,cfg,redraw){
  if(clear)clear.onclick=()=>apply([]);
 }
 function filterOptions(){
- return groups.filter(([t])=>t!=='Cardio, movilidad y otros').map(([t,a])=>'<optgroup label="'+esc(t)+'">'+a.map(([k,l])=>'<option value="'+k+'">'+esc(l)+'</option>').join('')+'</optgroup>').join('')+
- '<optgroup label="Cardio y movilidad"><option value="cardio">Cardio</option><option value="bp_mobility">Movilidad / postura</option></optgroup>';
+ return '<optgroup label="Zonas generales">'+legacy.map(([k,l])=>'<option value="'+k+'">'+esc(l)+'</option>').join('')+'</optgroup>'+
+ groups.map(([t,a])=>'<optgroup label="'+esc(t)+'">'+a.map(([k,l])=>'<option value="'+k+'">'+esc(l)+'</option>').join('')+'</optgroup>').join('');
 }
-function active(cfg){return !!cfg&&Array.isArray(cfg.focus)&&cfg.focus.some(isDetail);}
+const general=['pecho','espalda','piernas','brazos','hombro','abdomen','full'];
+function active(cfg){return !!cfg&&Array.isArray(cfg.focus)&&cfg.focus.some(k=>isDetail(k)||(general.includes(k)&&cfg.goal!=='movilidad'));}
 window.FitIAParts={groups,labels,label,isDetail,expand,partsOf,tags,matches,targets,html,bind,filterOptions,presets,active,legacy};
 })();

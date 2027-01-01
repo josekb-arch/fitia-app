@@ -152,8 +152,38 @@ const CHAL30_LIST = [
   { id: 'steps', name: '30 días de Pasos', emoji: '👟', unit: 'pasos', target: d => (5000 + Math.floor(d * 150)).toLocaleString('es-MX') + ' pasos' },
   { id: 'abs', name: '30 días de Abdominales / Core', emoji: '🔥', unit: 'reps', target: d => d % 5 === 0 ? 'Estiramiento 5 min' : (15 + Math.floor(d * 1.2)) + ' crunches + ' + (20 + d) + 's plancha' },
 ];
+function c30Parts(){
+  if(!window.FitIAParts)return [];
+  const all=FitIAParts.legacy.concat(...FitIAParts.groups.slice(0,4).map(([,a])=>a));
+  return [...new Map(all.map(x=>[x[0],x])).values()];
+}
 function openChallenges30() {
   fpEnsure();
+  CHAL30_LIST.splice(0,CHAL30_LIST.length,...CHAL30_LIST.filter(c=>!c.part));
+  c30Parts().forEach(([k,l])=>CHAL30_LIST.push({
+    id:'part:'+k,part:k,name:'30 días de '+l,emoji:'💪',unit:'reps',
+    target:d=>{
+      if(d%5===0)return 'Descanso activo';
+      let part=k;
+      const subs=FitIAParts.partsOf(k);
+      if(subs.length>1){
+        const major=['full','bp_full'].includes(k)?subs.slice(0,9):subs;
+        part=major[(d-1)%major.length];
+      }
+      const eq=window.FitIALib&&FitIALib.savedEquip()?FitIALib.savedEquip():[];
+      const pool=EXERCISES.filter(e=>!e.xl||false);
+      let list=pool.filter(e=>['Pecho','Espalda','Piernas','Glúteos','Hombros','Brazos','Core','Calistenia'].includes(e.m)&&FitIAParts.tags(e).includes(part)&&(!window.FitIALib||FitIALib.safeFor(e,{equip:eq,level:'principiante'})));
+      if(!list.length){
+        for(const e of EXERCISES){
+          if(['fuerza','calistenia'].includes(e.t)&&FitIAParts.tags(e).includes(part)&&(!window.FitIALib||FitIALib.safeFor(e,{equip:eq,level:'principiante'}))){list.push(e);break;}
+        }
+      }
+      if(!list.length)return '8-12 repeticiones controladas · '+FitIAParts.label(part);
+      const e=list[(d-1)%list.length];
+      const timed=window.FitIABlocks&&FitIABlocks.isReps?!FitIABlocks.isReps({name:e.n,mbType:'a'}):/plancha/i.test(e.n);
+      return timed?'2 × '+(20+d)+' s · '+e.n:'3 × '+(8+Math.floor(d/6))+'-'+(10+Math.floor(d/6))+' reps · '+e.n;
+    }
+  }));
   let activeId = CHAL30_LIST[0].id;
   const sh = openSheet('🎯 Retos', '<div id="ccBody"></div><div class="cc-title">Retos de 30 días</div><div id="c30Body"></div>');
   if (typeof ccMount === 'function') ccMount($('#ccBody', sh.el));
@@ -165,7 +195,8 @@ function openChallenges30() {
     const nextDay = Math.min(30, done.length + 1);
     const pct = Math.round((done.length / 30) * 100);
     body.innerHTML =
-      '<div class="chips" style="margin-bottom:10px">' + CHAL30_LIST.map(c => '<button class="chip ' + (c.id === activeId ? 'on' : '') + '" data-c30="' + c.id + '">' + c.emoji + ' ' + esc(c.name.replace('30 días de ', '')) + '</button>').join('') + '</div>' +
+      '<label class="f" for="c30Part">Reto por parte del cuerpo</label><select class="inp" id="c30Part" style="margin-bottom:10px"><option value="">Elegir pecho u otra parte…</option>'+CHAL30_LIST.filter(c=>c.part).map(c=>'<option value="'+esc(c.id)+'" '+(c.id===activeId?'selected':'')+'>'+esc(FitIAParts.label(c.part))+'</option>').join('')+'</select></label>' +
+      '<div class="chips" style="margin-bottom:10px">' + CHAL30_LIST.filter(c=>!c.part).map(c => '<button class="chip ' + (c.id === activeId ? 'on' : '') + '" data-c30="' + c.id + '">' + c.emoji + ' ' + esc(c.name.replace('30 días de ', '')) + '</button>').join('') + '</div>' +
       '<div class="card" style="margin-bottom:10px">' +
         '<div class="between"><h3>' + ch.emoji + ' ' + esc(ch.name) + '</h3><span style="color:var(--acc);font-weight:800">' + done.length + '/30</span></div>' +
         '<div class="bar" style="margin:8px 0"><i style="width:' + pct + '%;background:var(--acc)"></i></div>' +
@@ -177,6 +208,7 @@ function openChallenges30() {
         return '<button class="c30-day ' + (ok ? 'on' : '') + '" data-c30d="' + d + '" title="Día ' + d + ': ' + esc(ch.target(d)) + '">' + (ok ? '✓' : d) + '</button>';
       }).join('') + '</div>';
 
+    $('#c30Part', sh.el).onchange = ev => { if (ev.target.value) { activeId = ev.target.value; draw(); } };
     $$('[data-c30]', sh.el).forEach(b => b.onclick = () => { activeId = b.dataset.c30; draw(); });
     if ($('#c30Done', sh.el)) $('#c30Done', sh.el).onclick = () => {
       if (!S.challenges30[ch.id]) S.challenges30[ch.id] = [];

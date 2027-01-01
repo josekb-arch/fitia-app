@@ -1475,6 +1475,8 @@ function mbDetailedTemplate(cfg){
   const P=window.FitIAParts,m=cfg.minutes;
   const selected=[...new Set(cfg.focus)];
   let n=mbCount(m);
+  const full=selected.includes('bp_full')||selected.includes('full');
+  if(full&&m>=30)n=Math.max(n,m>=90?16:m>=60?13:m>=45?11:8);
   const walks=!cfg.wkNoWalk&&(selected.includes('caminar')||cfg.goal==='caminar');
   if(selected.length+2>n)n=Math.min(Math.max(n,Math.min(selected.length+2,Math.floor(m/2))),20);
   const midCount=Math.max(1,n-2);
@@ -1501,6 +1503,20 @@ function mbDetailedTemplate(cfg){
     if(!chosen)chosen=other[i%other.length];
     main.push(mbDetailedBlock(chosen,i));
   }
+  if(full&&main.length){
+    const onlyFull=other.every(f=>f==='full'||f==='bp_full');
+    const hasChest=main.some(b=>P.partsOf('pecho').includes(b.focus));
+    if(!hasChest){
+      const ch=P.partsOf('pecho').find(k=>mbPartsAvailable(cfg,k).length);
+      if(ch){
+        const idx=onlyFull?0:main.findIndex(b=>P.partsOf('bp_full').includes(b.focus));
+        if(idx>=0)main[idx]=mbDetailedBlock(ch,idx);
+      }
+    }else if(onlyFull&&rotation===0&&!P.partsOf('pecho').includes(main[0].focus)){
+      // Conserva el orden cuando hay varias selecciones.
+    }
+  }
+  // Evita que una selección combinada repita la misma zona mientras otra zona seleccionada no aparece.
   const totalWalks=walkSlots+(extraWalk?1:0);
   for(let i=0;i<totalWalks;i++){
     const at=Math.min(main.length,Math.round((i+1)*(main.length+1)/(totalWalks+1)));
@@ -1680,7 +1696,7 @@ function mbTemplate(input) {
   });
   return {cfg,kind,blocks};
 }
-const MB_PROMPT = 'Cuando un bloque indique parteDelCuerpo, usa solo ejercicios de esa parte. Divide la sesión en muchos bloques variados. Devuelve SOLO JSON compacto con el campo bloques: [{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto","nombre exacto"]}]. Respeta los id, nombres, orden y ejercicios por bloque de la estructura indicada. Los minutos son enteros y deben sumar exactamente el tiempo total, incluidos calentamiento y enfriamiento. Usa únicamente nombres exactos de ejercicios permitidos y no repitas variantes del mismo movimiento. Nunca repitas un ejercicio ni el mismo movimiento base dentro de una rutina. Evita los ejercicios recientes indicados. Fuerza, calistenia y pesas se prescriben en series por repeticiones (por ejemplo 4 × 10-12 reps, descanso 60-90 s, RPE moderado); usa tiempo solo para planchas e isométricos, cardio, caminata, rounds de box, HIIT, movilidad y estiramientos. Calcula 3-4 segundos por repetición más descansos y ajusta series y ejercicios para llenar cada bloque. Los elementos de ejercicios pueden ser nombres exactos u objetos {nombre,series,reps,descanso,rpe}. ';
+const MB_PROMPT = 'Respeta todas las partes elegidas por el usuario. Pecho incluye pecho superior, medio e inferior; Cuerpo completo debe incluir pecho. No omitas ni cambies ninguna parte elegida. Cuando un bloque indique parteDelCuerpo, usa solo ejercicios de esa parte. Divide la sesión en muchos bloques variados. Devuelve SOLO JSON compacto con el campo bloques: [{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto","nombre exacto"]}]. Respeta los id, nombres, orden y ejercicios por bloque de la estructura indicada. Los minutos son enteros y deben sumar exactamente el tiempo total, incluidos calentamiento y enfriamiento. Usa únicamente nombres exactos de ejercicios permitidos y no repitas variantes del mismo movimiento. Nunca repitas un ejercicio ni el mismo movimiento base dentro de una rutina. Evita los ejercicios recientes indicados. Fuerza, calistenia y pesas se prescriben en series por repeticiones (por ejemplo 4 × 10-12 reps, descanso 60-90 s, RPE moderado); usa tiempo solo para planchas e isométricos, cardio, caminata, rounds de box, HIIT, movilidad y estiramientos. Calcula 3-4 segundos por repetición más descansos y ajusta series y ejercicios para llenar cada bloque. Los elementos de ejercicios pueden ser nombres exactos u objetos {nombre,series,reps,descanso,rpe}. ';
 function mbPromptBlocks(input) {
   return mbTemplate(input).blocks.map(b => ({id:b.id,nombre:plain(b.title),minutos:b.min,numeroEjercicios:b.count,...(b.targeted&&b.focus?{parteDelCuerpo:FitIAParts.label(b.focus)}:{ })}));
 }
@@ -2141,18 +2157,33 @@ function mbBuild(input, ai = null, opts = {}) {
       let e=null;
       if(round===0 && b.type==='warm')e=['Calentamiento articular'].map(cxByName).find(x=>x&&cxUsable(x,cfg)&&free(x))||null;
       if(!e)e=pick(b,candidates(b),round===0);
+      const strictPart=!!(b.targeted&&b.focus&&window.FitIAParts&&(wkStrengthParts().includes(b.focus)||['pecho','espalda','piernas','brazos','hombro','abdomen','full','bp_full','bp_upper','bp_lower','bp_push','bp_pull','bp_legs'].includes(b.focus)));
       if(!e && round===0 && b.targeted&&b.focus) {
         let same=candidates(b).slice();
         for(const f of cfg.focus)same=same.concat(mbPartsAvailable(cfg,f));
         same=[...new Set(same)];
+        if(strictPart){
+          // Si se agotan los movimientos de una zona, usa solo otra zona seleccionada; nunca una parte ajena.
+          const allowed=new Set(cfg.focus.flatMap(f=>FitIAParts.partsOf(f)));
+          same=same.filter(x=>FitIAParts.tags(x).some(t=>allowed.has(t)));
+        }
         if(same.length)e=pick(b,same,true);
       }
-      if(!e && round===0) {
+      if(!e && round===0 && !strictPart) {
         const fallback=pool.movilidad.concat(strength,pool.caminar,pool.cardio);
         e=pick(b,fallback,true) || EXERCISES.find(x=>cxUsable(x,cfg)&&(!L||L.safeFor(x,cfg))&&unique(x));
       }
       if(e)assign(b,e);
     }
+  }
+
+  for(const b of blocks.slice(1,-1)){
+    if(!b.targeted||chosen.get(b.id).length)continue;
+    const receivers=blocks.slice(1,-1).filter(x=>x!==b&&chosen.get(x.id).length&&['a','b','c','super','circuit','core'].includes(x.type));
+    const dest=receivers.length?receivers:blocks.slice(1,-1).filter(x=>x!==b&&chosen.get(x.id).length);
+    if(!dest.length)continue;
+    dest.sort((x,y)=>x.min-y.min)[0].min+=b.min;
+    blocks.splice(blocks.indexOf(b),1);
   }
 
   const all=[];
@@ -2171,7 +2202,7 @@ function mbBuild(input, ai = null, opts = {}) {
           e=c.length?pick(b,c,false):null;
         }
         if(!e)e=pick(b,candidates(b),false);
-        if(!e)e=pick(b,strength,false);
+        if(!e&&!b.targeted)e=pick(b,strength,false);
         if(!e)break;
         assign(b,e);
       }
@@ -2317,7 +2348,8 @@ document.addEventListener('click',ev=>{
 function mbWeekFocus(focus,i,days){
   const P=window.FitIAParts;
   if(!P||!P.active({focus}))return null;
-  const f=[...new Set(focus)];
+  const f=[...new Set(focus.map(x=>x==='full'?'bp_full':x))];
+  if(f.length===1&&f[0]==='bp_full')return {focus:['bp_full'],bpOffset:i*3};
   const splits=['bp_push','bp_pull','bp_legs','bp_upper','bp_lower'];
   if(f.length>1&&f.every(x=>splits.includes(x))){
     const one=[f[i%f.length]];
@@ -2338,10 +2370,11 @@ function mbPlanCfg(c,i) {
   const eq=window.FitIALib?FitIALib.expandEquip(c.equip||[]):(c.equip||[]);
   const box=eq.some(k=>['costal','guantes','manoplas'].includes(k));
   let focus=['full'],title='Fuerza cuerpo completo';
-  if(box&&i%3===0){focus=['box','full'];title='Box y acondicionamiento';}
-  else if(i%3===1&&box || !box&&i%3===1){focus=['full','caminar'];title='Fuerza y caminata';}
-  else if(i%3===2){focus=['caminar'];title='Caminata y movilidad';}
-  return {title,cfg:cxNormCfg({equip:eq,level:c.level,minutes:c.minutes,focus,xlStrict:true})};
+  if(box&&i%3===0){focus=['box','bp_full'];title='Box y acondicionamiento';}
+  else if(i%3===1&&box || !box&&i%3===1){focus=['bp_full','caminar'];title='Fuerza y caminata';}
+  else if(i%3===2){focus=['bp_full'];title='Fuerza cuerpo completo';}
+  else focus=['bp_full'];
+  return {title,cfg:cxNormCfg({equip:eq,level:c.level,minutes:c.minutes,focus,xlStrict:true,bpOffset:i*3})};
 }
 
 
@@ -3041,10 +3074,10 @@ function cxWeekFactor(weeks, w) {
   return [[1, 'Base'], [1.08, 'Progresión'], [1.15, 'Progresión'], [0.75, 'Descarga'], [1.15, 'Construcción'], [1.22, 'Construcción'], [1.28, 'Pico'], [0.75, 'Descarga']][w - 1];
 }
 function cxDayTemplates(cfg) {
-  if(window.FitIAParts&&FitIAParts.active(cfg)){
+  if(window.FitIAParts&&FitIAParts.active(cfg)&&!(cfg.focus.every(f=>f==='full')&&['box','caminar'].includes(cfg.goal))){
     const n=cfg.weekdays.length;
     return Array.from({length:n},(_,i)=>{
-      const d=mbWeekFocus(cfg.focus,i,n);
+      const d=mbWeekFocus(cfg.focus.map(f=>f==='full'?'bp_full':f),i,n);
       return {label:d.focus.map(f=>String(FitIAParts.label(f)).replace(/^[^\p{L}]+/u,'')).join(' + '),focus:d.focus,bpOffset:d.bpOffset,goal:cfg.goal};
     });
   }
@@ -3980,11 +4013,51 @@ cxActivePlan=function(){return mbMigrateCoachPlan(_activeCoachPlan());};
 
 Object.assign(window, { cxExSec, cxTrainWork, cxTrainRest, cxStartPause });
 /* ---------- FitIA v2.0.2: rutina semanal con IA ---------- */
+const WK_BALANCED=[
+ ['bp_chest_mid','bp_delt_front','bp_triceps','bp_chest_up'],
+ ['bp_lats','bp_biceps','bp_abs','bp_traps'],
+ ['bp_quads','bp_glutes','bp_hams','bp_calves'],
+ ['bp_chest_low','bp_delt_side','bp_obliques','bp_forearm'],
+ ['bp_upper_back','bp_lower_back','bp_biceps','bp_neck'],
+ ['bp_glute_med','bp_adductors','bp_abductors','bp_tibialis'],
+ ['bp_deep','bp_hips','bp_delt_rear','bp_triceps']
+];
+// El último día no comparte músculos con el primero ni con el anterior.
+WK_BALANCED[3]=['bp_chest_low','bp_delt_side','bp_obliques','bp_forearm'];
+WK_BALANCED[4]=['bp_upper_back','bp_lower_back','bp_biceps','bp_neck'];
+WK_BALANCED[6]=['bp_deep','bp_hips','bp_lats','bp_forearm'];
+WK_BALANCED[5]=['bp_glute_med','bp_adductors','bp_abductors','bp_tibialis'];
+
 const WK_SPLITS = {
-  auto: { label:'La IA decide', seq:[['bp_push'],['bp_pull'],['bp_legs'],['box'],['caminar']] },
-  ppl: { label:'Push / Pull / Legs', seq:[['bp_push'],['bp_pull'],['bp_legs']] },
-  upperlower: { label:'Superior / inferior', seq:[['bp_upper'],['bp_lower']] },
-  boxwalk: { label:'Box + caminar', seq:[['box'],['caminar'],['bp_push'],['caminar'],['box'],['bp_pull'],['bp_mobility']] }
+ auto:{label:'La IA decide',seq:WK_BALANCED},
+ ppl:{label:'Push / Pull / Legs',seq:WK_BALANCED.map(x=>x.slice())},
+ upperlower:{label:'Superior / inferior',seq:[
+   ['bp_chest_mid','bp_delt_front','bp_triceps','bp_chest_up'],
+   ['bp_quads','bp_glutes','bp_hams','bp_abs'],
+   ['bp_lats','bp_biceps','bp_traps','bp_forearm'],
+   ['bp_glute_med','bp_adductors','bp_calves','bp_tibialis'],
+   ['bp_chest_low','bp_delt_side','bp_delt_rear','bp_neck'],
+   ['bp_upper_back','bp_lower_back','bp_biceps','bp_hips'],
+   ['bp_obliques','bp_deep','bp_abductors','bp_calves']
+ ]},
+ full:{label:'Cuerpo completo',seq:[
+   ['bp_chest_mid','bp_quads','bp_lats','bp_delts'].filter(x=>x!=='bp_delts').concat(['bp_delt_side']),
+   ['bp_biceps','bp_triceps','bp_glutes','bp_abs'],
+   ['bp_chest_up','bp_hams','bp_upper_back','bp_delt_front'],
+   ['bp_forearm','bp_calves','bp_traps','bp_obliques'],
+   ['bp_chest_low','bp_glute_med','bp_lower_back','bp_delt_rear'],
+   ['bp_deep','bp_adductors','bp_biceps','bp_triceps'],
+   ['bp_neck','bp_tibialis','bp_hips','bp_abductors']
+ ]},
+ boxwalk:{label:'Box + caminar',seq:[
+   ['bp_chest_mid','bp_delt_front','bp_triceps','box'],
+   ['bp_lats','bp_biceps','bp_abs','bp_traps'],
+   ['bp_quads','bp_glutes','bp_hams','bp_calves'],
+   ['bp_chest_up','bp_chest_low','bp_delt_side','box'],
+   ['bp_upper_back','bp_lower_back','bp_forearm','bp_biceps'],
+   ['bp_glute_med','bp_adductors','bp_tibialis','bp_abductors'],
+   ['bp_obliques','bp_deep','bp_hips','bp_neck','box']
+ ]}
 };
 const WK_GROUPS = {};
 [
@@ -4012,12 +4085,16 @@ function wkDefaults(){
 }
 function wkCleanFocus(input,c){
   const a=Array.isArray(input)?input:typeof input==='string'?[input]:[];
-  const alias={push:'bp_push',pull:'bp_pull',legs:'bp_legs',upper:'bp_upper',lower:'bp_lower',boxeo:'box',boxing:'box',caminata:'caminar',walking:'caminar',movilidad:'bp_mobility'};
+  const alias={push:'bp_push',pull:'bp_pull',legs:'bp_legs',upper:'bp_upper',lower:'bp_lower',boxeo:'box',boxing:'box',caminata:'caminar',walking:'caminar',movilidad:'bp_mobility',
+ chest:'pecho',pectoral:'pecho','pectorales':'pecho','pecho general':'pecho','pecho (general)':'pecho',bp_chest:'pecho',
+ 'upper chest':'bp_chest_up','mid chest':'bp_chest_mid','lower chest':'bp_chest_lower',back:'espalda',shoulders:'hombro',arms:'brazos',abs:'bp_abs',core:'abdomen',glutes:'bp_glutes',
+ 'full body':'bp_full',fullbody:'bp_full',tren_superior:'bp_upper'};
+ alias['lower chest']='bp_chest_low';
   const out=[];
   for(const raw of a){
     if(typeof raw!=='string')continue;
     let f=CX_FOCUS.some(x=>x[0]===raw)?raw:'';
-    if(!f){const n=norm(plain(raw)).trim();f=alias[n]||(Object.entries(FitIAParts.labels).find(([,l])=>norm(plain(l))===n)||[])[0]||'';}
+    if(!f){const n=norm(plain(raw)).trim();f=alias[n]||(Object.entries(FitIAParts.labels).concat(FitIAParts.legacy).find(([,l])=>norm(plain(l))===n)||[])[0]||'';}
     if(f==='caminar'&&!c.walking)continue;
     if(f&&!out.includes(f))out.push(f);
   }
@@ -4061,10 +4138,9 @@ function wkIsAuto(c,wd){return c.auto?c.split==='auto':!c.per[wd].focus.length;}
 function wkSequence(c){
   if(c.auto&&c.split!=='auto')return WK_SPLITS[c.split].seq;
   if(c.goal==='box')return WK_SPLITS.boxwalk.seq;
-  if(c.goal==='movilidad')return [['bp_mobility'],['bp_upper'],['box'],['bp_lower']];
-  if(c.goal==='caminar'&&c.walking)return [['caminar'],['bp_upper'],['box'],['caminar'],['bp_lower']];
-  if(c.days.length>=5)return WK_SPLITS.auto.seq;
-  return WK_SPLITS.ppl.seq;
+  if(c.goal==='movilidad')return WK_BALANCED.map((d,i)=>i%3===2?d.concat(['bp_mobility']):d);
+  if(c.goal==='caminar'&&c.walking)return WK_BALANCED.map(d=>d.concat(['caminar']));
+  return WK_SPLITS.auto.seq;
 }
 function wkDayCfg(c,wd,focus,week=1){
   let f=wkCleanFocus(focus,c);
@@ -4320,8 +4396,9 @@ async function wkGenerate(input,opts={}){
       const system=SAFETY_SYS+' Eres entrenador. Crea una rutina semanal en español de México. Devuelve SOLO JSON compacto con este formato: '+
         '{"titulo":"...","division":"Push / Pull / Legs","dias":[{"dia":1,"tipo":"entreno","enfoque":["bp_push"],"bloques":[{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto"]}]},{"dia":2,"tipo":"descanso","recuperacion":"..."}]}. '+
         'Devuelve todos los días solicitados, conservando el número dia. Los días de descanso tienen una sugerencia breve de recuperación activa. '+
+        'En las semanas automáticas de tres o más días, reparte todas las partes principales a lo largo de la semana: pecho superior, medio e inferior, espalda, hombros, bíceps, tríceps, glúteos, cuádriceps, femorales, pantorrillas y abdomen. No omitas el pecho ni lo cambies por otra parte. Si el usuario eligió pecho o cualquier otra parte, conserva exactamente esa elección. '+
         'Cuando laIADecide sea true, elige una división coherente para toda la semana según objetivo y cantidad de días: por ejemplo Push/Pull/Legs, superior/inferior, o box y caminar. La estructura sugerida es solo una referencia: puedes cambiar enfoque y bloques. '+
-        'Cuando laIADecide sea false, respeta el enfoque y la estructura indicados. Usa claves de enfoque: bp_push, bp_pull, bp_legs, bp_upper, bp_lower, bp_full, box, caminar, bp_mobility o partes detalladas del catálogo. '+
+        'Cuando laIADecide sea false, respeta el enfoque y la estructura indicados. Usa claves de enfoque: bp_push, bp_pull, bp_legs, bp_upper, bp_lower, bp_full, pecho, espalda, piernas, brazos, hombro, abdomen, box, caminar, bp_mobility o partes detalladas del catálogo. '+
         'Cada día de entreno empieza con Calentamiento y termina con Enfriamiento, con varios bloques variados en medio. Los minutos enteros de cada bloque suman exactamente los minutos de ese día e incluyen descansos y transiciones. '+
         'Fuerza, calistenia y pesas: prescribe series por repeticiones, por ejemplo 4 × 10-12 reps con descanso de 60-90 s y RPE moderado. Solo planchas e isométricos, cardio, caminata, rounds de box, HIIT, movilidad y estiramientos se hacen por tiempo. Calcula 3-4 segundos por repetición más descansos. Evita ejercicios recientes y repetir movimientos entre los días de la semana. '+
         'Usa únicamente nombres exactos del catálogo, adecuados a cada bloque. No repitas ejercicios ni variantes en un mismo día. Nunca entrenes fuerte el mismo grupo muscular en días consecutivos. Respeta materiales, lesiones y nivel. '+
@@ -4377,6 +4454,18 @@ async function wkGenerate(input,opts={}){
     }
     chosen[i]=desired;
   }
+  if(ai&&opts.day==null&&c.days.length>=3){
+    const planned=new Set();
+    Object.values(chosen).forEach(fs=>fs.forEach(f=>{
+      if(wkLight(f))return;
+      FitIAParts.partsOf(f==='full'?'bp_full':f).forEach(k=>planned.add(k));
+    }));
+    const major=[['bp_chest_up','bp_chest_mid','bp_chest_low'],['bp_lats','bp_upper_back','bp_lower_back'],['bp_delt_front','bp_delt_side','bp_delt_rear'],['bp_biceps'],['bp_triceps'],['bp_glutes','bp_glute_med'],['bp_quads'],['bp_hams'],['bp_abs','bp_obliques','bp_deep']];
+    const autoDays=targets.filter(i=>c.days.includes(wds[i])&&wkIsAuto(c,wds[i]));
+    if(autoDays.length>=3&&major.some(group=>!group.some(k=>planned.has(k)))&&(c.auto||autoDays.length===c.days.length)){
+      autoDays.forEach(i=>{chosen[i]=initial[wds[i]].slice();});
+    }
+  }
   for(const i of targets){
     const wd=wds[i],src=ai?ai.get(wd):null;
     if(!c.days.includes(wd)){
@@ -4421,6 +4510,7 @@ async function wkGenerate(input,opts={}){
     const note=sch.changed?(wkCleanFocus(chosen[i],c).length?'Ajustado para evitar entrenar los mismos músculos en días consecutivos.':'Ajustado a tu preferencia de caminata.'):'';
     result[i]={date:dates[i],week:1,weekday:wd,label,tag:weekNo>1?'Progresión':'Base',weekly:1,focus:sch.focus,minutes:cfg.minutes,note,routine:r};
   }
+  wkEnsureCoverage(result,c,targets);
   plan.days=result.filter(d=>d&&d.routine);
   plan.rest=result.filter(d=>d&&!d.routine);
   if(opts.day==null){
@@ -4431,6 +4521,72 @@ async function wkGenerate(input,opts={}){
     plan.fallback=fallback;
   }else plan.fallback=fallback;
   return plan;
+}
+
+function wkEnsureCoverage(result,c,targets){
+ if(c.days.length<3)return;
+ const parts=['bp_chest_mid','bp_lats','bp_delt_side','bp_biceps','bp_triceps','bp_glutes','bp_quads','bp_hams','bp_abs','bp_calves','bp_chest_up','bp_chest_low'];
+ const canChange=i=>{
+   const d=result[i];
+   if(!d||!d.routine||!targets.includes(i))return false;
+   return c.auto||!(c.per[d.weekday]&&c.per[d.weekday].focus.length)||false;
+ };
+ // Los días manuales respetan la elección del usuario.
+ const eligible=result.map((d,i)=>i).filter(canChange);
+ if(!eligible.length)return;
+ for(const part of parts){
+   const has=()=>result.some(d=>d&&d.routine&&d.routine.exercises.some(e=>!['warm','cool','walk','cardio','box','mob'].includes(e.mbType)&&FitIAParts.tags(cxByName(e.name)||{}).includes(part)));
+   if(has())continue;
+   let done=false;
+   const allNames=new Set(),allFams=new Set();
+   const counts=new Map();
+   result.forEach(d=>{if(d&&d.routine)mbAll(d.routine).forEach(e=>{
+      allNames.add(e.name);allFams.add(mbFam(e.name));
+      FitIAParts.tags(cxByName(e.name)||{}).forEach(t=>counts.set(t,(counts.get(t)||0)+1));
+   });});
+   const group=wkGroup(part);
+   const options=[];
+   for(const i of eligible){
+     const d=result[i],r=d.routine,cfg=cxNormCfg(r.cfg||{});
+     const neighbors=new Set();
+     wkNeighbors(i).forEach(j=>{if(result[j]&&result[j].routine)wkMuscles(result[j].routine).forEach(g=>neighbors.add(g));});
+     r.exercises.forEach((e,j)=>{
+       if(['warm','cool'].includes(e.mbType))return;
+       const isWalk=e.mbType==='walk';
+       if(isWalk&&r.exercises.filter(x=>x.mbType==='walk').length<=1)return;
+       const lib=cxByName(e.name);
+       const ts=lib?FitIAParts.tags(lib):[];
+       const repeated=ts.some(t=>(counts.get(t)||0)>1);
+       const light=['box','cardio','hiit','mob'].includes(e.mbType)||!ts.some(t=>wkStrengthParts().includes(t));
+       if(!repeated&&!light)return;
+       // Prefiere sustituir una parte repetida en el mismo día.
+       const sameDay=ts.some(t=>r.exercises.filter(x=>FitIAParts.tags(cxByName(x.name)||{}).includes(t)).length>1);
+       const score=(neighbors.has(group)?100:0)+(light?1:0)+(sameDay?0:2)+wkMuscles(r).has(group)*0-(wkMuscles(r).has(group)?3:0);
+       options.push({i,j,cfg,score});
+     });
+   }
+   options.sort((a,b)=>a.score-b.score);
+   for(const o of options){
+     const d=result[o.i],r=d.routine,list=mbPartsAvailable(o.cfg,part);
+     let chosen=null;
+     for(let k=0;k<Math.min(300,list.length);k++){
+       const e=list[Math.floor(Math.random()*list.length)];
+       if(!allNames.has(e.n)&&!allFams.has(mbFam(e.n))&&wkAllowed(e,o.cfg)){chosen=e;break;}
+     }
+     if(!chosen)chosen=list.find(e=>!mbAll(r).some(x=>x.name===e.n||mbFam(x.name)===mbFam(e.n))&&wkAllowed(e,o.cfg));
+     if(!chosen)continue;
+     wkSet(r,'main',o.j,chosen,{focus:part,type:'a',title:'🎯 '+wkName(part)});
+     cxRefresh(r);v5UpdateHistory(r);
+     d.note=d.note||'';
+     const fs=(d.focus||[]).filter(f=>r.exercises.some(e=>FitIAParts.partsOf(f==='full'?'bp_full':f).some(t=>FitIAParts.tags(cxByName(e.name)||{}).includes(t)))||f==='box'&&r.exercises.some(e=>e.mbType==='box'));
+     if(!fs.includes(part))fs.push(part);
+     d.focus=fs;
+     d.label=fs.slice(0,3).map(wkName).join(' + ')+(fs.length>3?' + '+ (fs.length-3):'');
+     r.name=d.label+' · '+fmtShort(d.date);
+     done=true;break;
+   }
+   if(!done)continue;
+ }
 }
 
 function wkNext(p){
@@ -4508,7 +4664,7 @@ function wkController(ctx){
     h+='<h3>1. ¿Qué días entrenas?</h3><div class="wk-days">'+CX_WD.map(([k,l])=>'<label class="wk-daypick '+(c.days.includes(k)?'on':'')+'"><input type="checkbox" data-wk-check="'+k+'" aria-label="'+esc(wkDayName(k))+'" '+(c.days.includes(k)?'checked':'')+'><b>'+l+'</b><small>'+CX_WD_FULL[k].slice(0,3)+'</small></label>').join('')+'</div>';
     h+='<h3 class="wk-h">2. Tiempo y partes del cuerpo por día</h3><div class="seg" style="margin:8px 0"><button type="button" data-wk-auto="1" class="'+(c.auto?'on':'')+'">La IA decide</button><button type="button" data-wk-auto="0" class="'+(!c.auto?'on':'')+'">Elegir por día</button></div>';
     if(c.auto)h+='<label class="f">División de la semana</label><select class="inp" id="wkSplit">'+Object.entries(WK_SPLITS).map(([k,v])=>'<option value="'+k+'" '+(c.split===k?'selected':'')+'>'+esc(k==='auto'?'La IA decide (Push/Pull/Legs, superior/inferior…)':v.label)+'</option>').join('')+'</select><p class="small muted">Deja que la IA distribuya la semana o elige una división.</p>';
-    else h+='<label class="f">Aplicar una división a todos los días</label><div class="chips qr-chips">'+['ppl','upperlower','boxwalk'].map(k=>'<button type="button" class="chip" data-wk-preset="'+k+'">'+esc(WK_SPLITS[k].label)+'</button>').join('')+'</div>';
+    else h+='<label class="f">Aplicar una división a todos los días</label><div class="chips qr-chips">'+['ppl','upperlower','full','boxwalk'].map(k=>'<button type="button" class="chip" data-wk-preset="'+k+'">'+esc(WK_SPLITS[k].label)+'</button>').join('')+'</div>';
     h+=CX_WD.filter(([k])=>c.days.includes(k)).map(([k])=>{
       const d=c.per[k];
       return '<div class="card tight wk-config-day"><div class="wk-time"><b>'+esc(wkDayName(k))+'</b><label><input class="inp" type="number" min="5" max="120" step="1" inputmode="numeric" data-wk-min="'+k+'" aria-label="Minutos del '+esc(CX_WD_FULL[k])+'" value="'+esc(d.minutes)+'"><span>min</span></label></div>'+

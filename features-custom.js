@@ -21,6 +21,16 @@ const CC_AREAS = [
   ['abdominales','🔥 Abdominales'],['movilidad','🧘 Movilidad'],['pasos','👟 Pasos'],
   ['agua','💧 Agua'],['habitos','🥗 Comer mejor / hábitos']
 ];
+if(window.FitIAParts){
+ const bodyParts=FitIAParts.legacy.concat(...FitIAParts.groups.slice(0,4).map(([,a])=>a));
+ const seenParts=new Set();
+ bodyParts.forEach(([k,l])=>{
+   if(seenParts.has(k))return;seenParts.add(k);
+   CC_AREAS.push(['part:'+k,l]);
+   CC_ACTS.push(['part:'+k,'Ejercicios de '+String(l).toLowerCase(),'💪','reps',12]);
+ });
+}
+const ccBodyPart=k=>typeof k==='string'&&k.startsWith('part:')?k.slice(5):'';
 const CC_MONTHS = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 let ccMain = null;
 let ccHistoryOpen = false;
@@ -868,6 +878,7 @@ function ccLibPool(category,cfg) {
       if(e.n.length>80||!L.safeFor(e,{equip:eq,level})||ccUnsafe(e.n))return false;
       if(level==='principiante'&&e.lvl!=='principiante')return false;
       if(/nocturna|matutina|chaleco|hacia atrás|descanso-pausa|series de 4/.test(e.n))return false;
+      if(ccBodyPart(category))return window.FitIAParts&&['fuerza','calistenia'].includes(e.t)&&FitIAParts.matches(e,ccBodyPart(category));
       switch(category){
         case 'box':return e.t==='box';
         case 'caminar':case 'pasos':return e.t==='caminar'&&!/intervalos|escalones/.test(e.n);
@@ -886,6 +897,35 @@ function ccLibPool(category,cfg) {
 }
 function ccChallengeExercise(category,inj,cfg,variant) {
   const fallback=ccExercise(category,inj,cfg.equip,variant);
+  if(ccBodyPart(category)){
+    let pool=ccLibPool(category,cfg);
+    if(!pool.length&&window.FitIAParts){
+      const eq=window.FitIALib?FitIALib.expandEquip(cfg.equip||[]):cfg.equip||[];
+      pool=EXERCISES.filter(e=>!e.xl&&['Pecho','Espalda','Piernas','Glúteos','Hombros','Brazos','Core','Calistenia'].includes(e.m)&&FitIAParts.matches(e,ccBodyPart(category))&&(!window.FitIALib||FitIALib.safeFor(e,{...cfg,equip:eq}))&&!ccInjuryConflict({name:e.n,unit:'reps',category},cfg));
+    }
+    if(pool.length){
+      let part=ccBodyPart(category);
+      if(['full','bp_full','bp_upper','bp_lower','bp_push','bp_pull','bp_legs','pecho','espalda','piernas','brazos','hombro','abdomen'].includes(part)){
+        const subs=FitIAParts.partsOf(part);
+        const major=part==='full'||part==='bp_full'?subs.slice(0,9):subs;
+        for(let j=0;j<major.length;j++){
+          const k=major[(Math.abs(variant)+j)%major.length];
+          // El grupo ya está filtrado; toma el primer subgrupo disponible.
+          const sub=pool.length>3000?null:pool.filter(e=>FitIAParts.tags(e).includes(k));
+          if(sub){
+            if(sub.length){pool=sub;break;}
+          }else{
+            const cached=ccBodySubpools(category,cfg,pool);
+            if(cached.has(k)){pool=cached.get(k);break;}
+          }
+        }
+      }
+      const e=pool[(Math.abs(variant)*37+Math.floor(pool.length/3))%pool.length];
+      const timed=window.FitIABlocks&&FitIABlocks.isReps?!FitIABlocks.isReps({name:e.n,mbType:'a'}):/plancha|isométr/i.test(e.n);
+      return {name:e.n,unit:timed?'min':'reps',category};
+    }
+    return {name:'Movilidad suave de '+String((CC_AREAS.find(a=>a[0]===category)||[0,'la zona elegida'])[1]).toLowerCase(),unit:'min',category,gentle:true};
+  }
   if(inj.any)return fallback;
   const pool=ccLibPool(category,cfg);
   if(!pool.length||category==='pasos'||variant%4===3)return fallback;
@@ -898,6 +938,12 @@ function ccChallengeExercise(category,inj,cfg,variant) {
   return {name:e.n,unit,category};
 }
 
+const CC_SUBPOOLS=new WeakMap();
+function ccBodySubpools(category,cfg,pool){
+ let m=CC_SUBPOOLS.get(pool);
+ if(!m){m=new Map();pool.forEach(e=>FitIAParts.tags(e).forEach(k=>{if(!m.has(k))m.set(k,[]);m.get(k).push(e);}));CC_SUBPOOLS.set(pool,m);}
+ return m;
+}
 function ccExercise(category,inj,eq,variant) {
   const lower=inj.knee||inj.ankle;
   const upper=inj.shoulder||inj.wrist;
@@ -1082,7 +1128,8 @@ function ccOpenAI() {
     '<p class="small muted">Elige tus opciones y arma un plan día por día. Podrás revisar y editar cada día antes de empezar.</p>'+
     '<div class="cc-fields"><div><label class="f" for="ccaDuration">Duración</label><select class="inp" id="ccaDuration">'+ccDurationOptions('14')+'</select></div>'+
     '<div><label class="f" for="ccaStart">Fecha de inicio</label><input class="inp" type="date" id="ccaStart" min="'+dkey()+'" value="'+dkey()+'"></div></div>'+
-    '<label class="f">¿En qué quieres trabajar?</label><div class="cc-wrap" id="ccaAreas">'+CC_AREAS.map(([k,l])=>'<button type="button" class="chip '+(['box','caminar'].includes(k)?'on':'')+'" data-area="'+k+'" aria-pressed="'+(['box','caminar'].includes(k))+'">'+l+'</button>').join('')+'</div>'+
+    '<label class="f">¿En qué quieres trabajar?</label><div class="cc-wrap" id="ccaAreas">'+CC_AREAS.filter(([k])=>!ccBodyPart(k)||['pecho','espalda','piernas','brazos','hombro','abdomen','bp_full'].includes(ccBodyPart(k))).map(([k,l])=>'<button type="button" class="chip '+(['box','caminar'].includes(k)?'on':'')+'" data-area="'+k+'" aria-pressed="'+(['box','caminar'].includes(k))+'">'+esc(l)+'</button>').join('')+'</div>'+
+    '<details style="margin:8px 0"><summary>Todas las partes del cuerpo y agrupaciones</summary><div class="cc-wrap">'+CC_AREAS.filter(([k])=>ccBodyPart(k)&&!['pecho','espalda','piernas','brazos','hombro','abdomen','bp_full'].includes(ccBodyPart(k))).map(([k,l])=>'<button type="button" class="chip" data-area="'+k+'" aria-pressed="false">'+esc(l)+'</button>').join('')+'</div></details>'+
     '<div class="cc-fields"><div><label class="f" for="ccaLevel">Nivel</label><select class="inp" id="ccaLevel">'+['principiante','intermedio','avanzado'].map(l=>ccOption(l,l[0].toUpperCase()+l.slice(1),level)).join('')+'</select></div>'+
     '<div><label class="f" for="ccaMinutes">Minutos disponibles al día</label><input class="inp" id="ccaMinutes" type="number" min="5" step="1" value="20"></div></div>'+
     (window.FitIALib?'<label class="f">Materiales disponibles</label>'+FitIALib.selector('ccaEquip',ccCurrentEquip()):('<label class="f">Equipo</label><div class="cc-wrap" id="ccaEquip">'+EQUIPS.map(([k,l])=>'<button type="button" class="chip '+(k==='costal'?'on':'')+'" data-equip="'+k+'" aria-pressed="'+(k==='costal')+'">'+esc(l)+'</button>').join('')+'</div>'))+
@@ -1152,12 +1199,31 @@ async function ccGeneratePlan(cfg,variant=0) {
   const local=ccLocalPlan(cfg,variant);
   try{
     const data=await ccAI(
-      'Crea un reto completo día por día en español de México para un adolescente. Combina las áreas elegidas, alternando actividades. Incluye progresión gradual y días ligeros de descarga. Respeta estrictamente descansos, minutos disponibles, equipo y lesiones. Solo box sin contacto ni sparring. Para los ejercicios físicos usa preferentemente nombres exactos de ejerciciosPermitidos; esos ejercicios respetan los materiales disponibles. Varía los ejercicios entre días. Nunca ayunos, restricciones alimentarias, metas de calorías ni ejercicios al fallo. Si config.rest.mode es none no pongas días de descanso, usa días ligeros. ' +
+      'Respeta todas las partes del cuerpo elegidas en opciones.areas: las categorías part: corresponden a esas partes y cada una debe entrenarse con ejercicios de esa zona. No omitas pecho. La fuerza se hace por repeticiones; usa tiempo solo para isométricos, cardio y movilidad. Crea un reto completo día por día en español de México para un adolescente. Combina las áreas elegidas, alternando actividades. Incluye progresión gradual y días ligeros de descarga. Respeta estrictamente descansos, minutos disponibles, equipo y lesiones. Solo box sin contacto ni sparring. Para los ejercicios físicos usa preferentemente nombres exactos de ejerciciosPermitidos; esos ejercicios respetan los materiales disponibles. Varía los ejercicios entre días. Nunca ayunos, restricciones alimentarias, metas de calorías ni ejercicios al fallo. Si config.rest.mode es none no pongas días de descanso, usa días ligeros. ' +
       'Responde SOLO JSON compacto: {"titulo":"...","emoji":"🥊","dias":[{"dia":1,"rest":false,"deload":false,"note":"...","tasks":[{"name":"...","category":"box","unit":"rounds","customUnit":"","target":3}]}]}. ' +
       'Incluye TODOS los días numerados desde 1. category: '+CC_AREAS.map(a=>a[0]).join(', ')+'. unit: reps,min,km,pasos,rounds,vasos,bool. Usa notas muy breves. Cada round cuenta 2 minutos incluyendo pausa; cada rep aprox. 1/8 minuto; pasos 150 por minuto. Emojis permitidos: '+CC_EMOJIS.join(' ')+'. Máximo 3 minutos de plancha, 12 rounds, 90 min por sesión, 8 a 10 vasos de agua.',
       {perfil:ccContext(),opciones:cfg,materiales:window.FitIALib?FitIALib.labels(cfg.equip):cfg.equip,ejerciciosPermitidos:window.FitIALib?ccLibrarySample(cfg.areas,cfg):[],variacion:variant+1,diasDescanso:Array.from({length:cfg.duration},(_,i)=>ccRestRule(cfg.rest,i,addDays(cfg.start,i))?i+1:0).filter(Boolean)},
       cfg.duration>=60?90000:60000);
     const n=ccNormalizePlan(data,cfg,local);
+    if(window.FitIAParts&&cfg.areas.some(ccBodyPart)){
+      n.plan=n.plan.map((day,i)=>{
+        if(day.rest||!local[i]||local[i].rest)return day;
+        const expected=local[i].tasks.filter(t=>ccBodyPart(t.category));
+        if(!expected.length)return day;
+        const matches=t=>{
+          const lib=exByName(t.name);
+          return cfg.areas.some(a=>{
+            const p=ccBodyPart(a);
+            return p?!!lib&&FitIAParts.matches(lib,p):t.category===a;
+          });
+        };
+        const ok=day.tasks.every(matches)&&expected.every(t=>day.tasks.some(x=>{
+          const lib=exByName(x.name);return lib&&FitIAParts.matches(lib,ccBodyPart(t.category));
+        }));
+        if(ok)return day;
+        return JSON.parse(JSON.stringify(local[i]));
+      });
+    }
     let name=String(data.titulo||'Mi reto con IA').trim().slice(0,60);
     if(ccUnsafe(name))name='Mi reto con IA';
     return {name:name||'Mi reto con IA',emoji:CC_EMOJIS.includes(data.emoji)?data.emoji:'🎯',plan:n.plan,source:'ai',notes:n.notes};

@@ -277,8 +277,14 @@ function libFiltered() {
   const q = nn(LIBF.q);
   const words = q ? q.split(' ') : [];
   return EXERCISES.filter(e => {
-    if (LIBF.m !== 'Todos' && e.m !== LIBF.m) return false;
-    if (LIBF.parts && LIBF.parts.length && window.FitIAParts && !LIBF.parts.some(k => FitIAParts.matches(e, k))) return false;
+    if (LIBF.m !== 'Todos' && e.m !== LIBF.m && !(window.FitIAParts && ({Pecho:'pecho',Espalda:'espalda',Piernas:'piernas',Glúteos:'bp_glutes',Hombros:'hombro',Brazos:'brazos',Core:'abdomen'})[LIBF.m] && ['fuerza','calistenia'].includes(typeOf(e)) && FitIAParts.matches(e,({Pecho:'pecho',Espalda:'espalda',Piernas:'piernas',Glúteos:'bp_glutes',Hombros:'hombro',Brazos:'brazos',Core:'abdomen'})[LIBF.m]))) return false;
+    if (LIBF.parts && LIBF.parts.length && window.FitIAParts && !LIBF.parts.some(k => {
+      if(['caminar','aire','airelibre'].includes(k))return e.t==='caminar'||(k!=='caminar'&&(e.t==='cardio'||e.m==='Aire libre y deportes'));
+      if(k==='hiit')return e.t==='hiit';
+      if(k==='calistenia')return e.t==='calistenia'||e.m==='Calistenia';
+      if(k==='deportes')return e.grp==='deporte'||e.m==='Aire libre y deportes';
+      return FitIAParts.matches(e,k);
+    })) return false;
     if (LIBF.t !== 'Todos' && typeOf(e) !== LIBF.t) return false;
     if (LIBF.eq === 'ninguno') { if (eqKeysOf(e).length) return false; }
     else if (LIBF.eq !== 'Todos' && !eqKeysOf(e).includes(LIBF.eq)) return false;
@@ -311,7 +317,7 @@ function libResultsHtml() {
   return h;
 }
 function libViewHtml() {
-  const muscles = ['Todos', ...new Set(EXERCISES.map(e => e.m))];
+  const muscles = ['Todos', ...new Set(['Pecho','Espalda','Piernas','Glúteos','Hombros','Brazos','Core',...EXERCISES.map(e => e.m)])];
   const chip = (attr, val, label, on) => '<button type="button" class="chip ' + (on ? 'on' : '') + '" ' + attr + '="' + esc(val) + '">' + esc(label) + '</button>';
   let h = '<input class="inp" id="xlLibQ" placeholder="Buscar ejercicio (español o inglés)…" value="' + esc(LIBF.q) + '">';
   h += '<div class="chips" style="margin-top:8px;flex-wrap:wrap" id="xlLibM">' + muscles.map(m => chip('data-xlm', m, m, LIBF.m === m)).join('') + '</div>';
