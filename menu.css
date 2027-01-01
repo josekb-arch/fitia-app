@@ -69,3 +69,16 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
 .fr-days input:checked+span{background:var(--acc);color:#0b0f0c;border-color:var(--acc);font-weight:700}
 .fr-days input:focus-visible+span{outline:2px solid var(--text)}
 #frBody .grid3 input,#frBody .grid3 select{padding:8px 3px;font-size:13px}
+
+.bx-punch{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;min-height:180px;border-radius:24px;background:var(--acc);color:#0c100d;border:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.bx-punch span{font-size:64px;font-weight:850;line-height:1;font-variant-numeric:tabular-nums}
+.bx-punch small{font-size:14px;font-weight:700;margin-top:10px}
+.bx-punch:disabled{opacity:.5}
+.bx-list{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.bx-list span{background:var(--card2);padding:8px;border-radius:10px;font-size:12px;display:flex;justify-content:space-between;gap:5px}
+.bx-sum{padding:10px 0;border-bottom:1px solid var(--line)}
+.bx-sum:last-child{border:0}
+.bx-sum label{display:flex;align-items:center;gap:8px;font-size:13px}
+.bx-sum input{width:95px;display:block;text-align:center}
+.fm-hub-title{margin:18px 0 10px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+#frBanner{z-index:66}
