@@ -1185,7 +1185,7 @@ function cxLocal(cfg, opts = {}) {
   const r = cxAssemble(cfg, { kind, warmupItems, exercises: [], finisherItems: [], cooldownItems }, 'local');
   cxFitSession(r, cfg);
   if (opts.scale) cxScaleSession(r, opts.scale, cfg);
-  return r;
+  return mbEnsure(r);
 }
 
 function cxAssemble(cfg, parts, source) {
@@ -1316,7 +1316,8 @@ function cxAllowedForAI(cfg) {
   return out.map(e => e.n + ' | ' + e.m + ' | ' + e.e);
 }
 function cxIsGenericInterval(e) { return e.t === 'caminar' && /intervalos/.test(e.n); }
-function cxFromAI(data, cfg) {
+function cxFromAI(data, cfg) { return mbEnsure(cxFromAILegacy(data, cfg)); }
+function cxFromAILegacy(data, cfg) {
   if (window.FitIALib) {
     if (!data || typeof data !== 'object') throw new Error('badjson');
     return mbBuild(cfg, data);
@@ -1976,7 +1977,7 @@ function mbRender(r,editable) {
   return mbBlocks(r).map((b,bi)=>{
     const list=b.entries.map(x=>x.e);
     const head=esc((bi+1)+'. '+b.title)+' · '+esc(mbDur(b.sec));
-    if(b.part==='warm'||b.part==='cool')return '<div class="card tight cx-phase cx-multi" data-mb="'+bi+'"><b>'+head+'</b><div class="list" style="margin-top:6px">'+list.map(e=>'<div class="item">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+fmtDur(cxExSec(e))+'</span></div></div>').join('')+'</div></div>';
+    if(b.part==='warm'||b.part==='cool')return '<div class="card tight cx-phase cx-multi" data-mb="'+bi+'"><b>'+head+'</b><div class="list" style="margin-top:6px">'+b.entries.map(({e,i})=>'<div class="item" data-cx="'+i+'" data-block="'+b.part+'">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+fmtDur(cxExSec(e))+(e.notes?' · '+esc(e.notes):'')+'</span></div>'+(editable?'<button type="button" class="btn sm" data-cxact="swap" aria-label="Cambiar ejercicio">↻ Cambiar</button>':'')+'</div>').join('')+'</div></div>';
     return '<section class="cx-multi" data-mb="'+bi+'"><h3 class="cx-block">'+head+'</h3>'+b.entries.map(x=>cxExCard(x.e,x.i,x.part,editable)).join('')+'</section>';
   }).join('');
 }
@@ -2026,12 +2027,33 @@ function mbDay(r,title) {
   return {nombre:title,calentamiento:'',enfriamiento:'',minutos:r.estMin,rutina:r,ejercicios:exercises};
 }
 function mbPlanDayHtml(d) {
-  const r=d.rutina,blocks=mbBlocks(r);
-  return '<details class="card" style="padding:12px"><summary style="cursor:pointer"><b>'+esc(d.nombre)+'</b><div class="small muted">'+blocks.length+' bloques · '+esc(mbDur(cxSessionSeconds(r)))+'</div></summary>'+
-    blocks.map((b,i)=>'<div style="margin-top:12px"><b>'+esc((i+1)+'. '+b.title)+' · '+esc(mbDur(b.sec))+'</b><div class="list">'+
-      b.entries.map(({e})=>'<div class="item">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+cxPresc(e)+(e.rest?' · descanso '+esc(fmtDur(e.rest)):'')+'</span></div></div>').join('')+
+  const r=d.rutina;
+  if(!r)return '';
+  mbEnsure(r);
+  const blocks=mbBlocks(r);
+  return '<details class="card" style="padding:12px" data-plan-day="'+esc(r.id)+'"><summary style="cursor:pointer"><b>'+esc(d.nombre)+'</b><div class="small muted">'+blocks.length+' bloques · '+esc(mbDur(cxSessionSeconds(r)))+'</div></summary>'+
+    blocks.map((b,i)=>'<div style="margin-top:12px" data-plan-block="'+i+'"><b>'+esc((i+1)+'. '+b.title)+' · '+esc(mbDur(b.sec))+'</b><div class="list">'+
+      b.entries.map(({e,i:ei,part})=>'<div class="item">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+cxPresc(e)+(e.rest?' · descanso '+esc(fmtDur(e.rest)):'')+'</span>'+cxHowHtml(e.name)+'</div>'+
+      '<button type="button" class="btn sm" data-plan-swap="'+esc(r.id)+'" data-part="'+part+'" data-index="'+ei+'" aria-label="Cambiar ejercicio">↻ Cambiar</button></div>').join('')+
       '</div></div>').join('')+'</details>';
 }
+document.addEventListener('click',ev=>{
+  const b=ev.target.closest('[data-plan-swap]');if(!b)return;
+  const plan=S.lastPlan;
+  const d=plan&&(plan.dias||[]).find(x=>x.rutina&&String(x.rutina.id)===b.dataset.planSwap);
+  if(!d)return;
+  const details=b.closest('details');
+  const part=b.dataset.part,i=+b.dataset.index;
+  mbOpenChoices(d.rutina,part,i,name=>{
+    if(!cxSwap(d.rutina,part,i,name))return false;
+    mbPersist(d.rutina);
+    if(details&&details.isConnected){
+      const tmp=document.createElement('div');tmp.innerHTML=mbPlanDayHtml(d);
+      const next=tmp.firstElementChild;next.open=true;details.replaceWith(next);
+    }
+    return true;
+  });
+});
 function mbWeekFocus(focus,i,days){
   const P=window.FitIAParts;
   if(!P||!P.active({focus}))return null;
@@ -2060,6 +2082,464 @@ function mbPlanCfg(c,i) {
   else if(i%3===1&&box || !box&&i%3===1){focus=['full','caminar'];title='Fuerza y caminata';}
   else if(i%3===2){focus=['caminar'];title='Caminata y movilidad';}
   return {title,cfg:cxNormCfg({equip:eq,level:c.level,minutes:c.minutes,focus,xlStrict:true})};
+}
+
+
+/* ---------- FitIA v2.0.1: migración a bloques y cambio persistente ---------- */
+function mbGetList(r, part) {
+  if (!r) return [];
+  const k = part === 'warm' ? 'warmupItems' : part === 'cool' ? 'cooldownItems' : part === 'final' ? 'finisherItems' : 'exercises';
+  if (!Array.isArray(r[k])) r[k] = [];
+  return r[k];
+}
+function mbAll(r) {
+  return (r.warmupItems || []).concat(r.exercises || [], r.finisherItems || [], r.cooldownItems || []);
+}
+function mbNote(lib, type) {
+  if (type === 'warm') return 'Empieza suave y aumenta el ritmo poco a poco.';
+  if (type === 'cool') return 'Movimiento lento, sin rebotes ni dolor.';
+  if (type === 'mob') return lib && mbType(lib) === 'estiramiento' ? 'Mantén el estiramiento sin rebotes y respira.' : 'Mueve las articulaciones con control y sin dolor.';
+  if (type === 'walk') return 'Camina a un ritmo cómodo en el que puedas conversar.';
+  if (type === 'cardio') return 'Mantén un ritmo continuo y controlado; ajusta la intensidad si lo necesitas.';
+  if (lib && lib.m === 'Boxeo') return 'Box técnico, sin sparring. Mantén la guardia.';
+  if (type === 'hiit') return 'Intervalos a intensidad controlada; recupera durante los descansos.';
+  if (lib && /plancha|isométr|isometr|sostenid|hollow|sentadilla en pared|cuello/i.test(lib.n)) return 'Mantén una postura controlada y respira.';
+  return 'Haz repeticiones controladas durante el tiempo indicado; detente antes de perder la técnica.';
+}
+function mbSetHint(e) {
+  const lib = cxByName(e.name);
+  delete e.repHint;
+  if (!lib || !['a','b','c','super','circuit','core','act'].includes(e.mbType)) return;
+  if (lib.m === 'Boxeo') { e.repHint = 'Combinaciones técnicas durante cada round'; return; }
+  if (/plancha|isométr|isometr|sostenid|hollow|sentadilla en pared|sostén|agarre de pinza/i.test(lib.n)) { e.repHint = 'Sostén la posición durante ' + fmtDur(e.time); return; }
+  const unilateral = /una pierna|una mano|unilateral|altern|lado|zancada/i.test(lib.n);
+  const pace = /cuello|mentón|cervical/i.test(lib.n) ? 5 : /lento|descenso/i.test(lib.n) ? 4 : unilateral ? 4 : 3;
+  e.repHint = 'Aprox. ' + Math.max(1, Math.floor(positive(e.time) / pace)) + ' repeticiones por serie, a tu ritmo';
+}
+function mbLegacyTime(e) {
+  if (!e) return 60;
+  if (!e.type) normalizePlan(e);
+  if (e.type === 'time' || e.type === 'rounds' || e.type === 'distance') {
+    return Math.max(15, cxExSec(e));
+  }
+  return Math.max(15, cxExSec(e));
+}
+function mbEnsure(r) {
+  if (!r || typeof r !== 'object') return r;
+  if (!Array.isArray(r.exercises)) r.exercises = [];
+  if (r.multi) {
+    let next = Math.max(0, ...mbAll(r).map(e => Number(e.mb) || 0)) + 1;
+    ['warmupItems','exercises','finisherItems','cooldownItems'].forEach(k => {
+      if (!Array.isArray(r[k])) r[k] = [];
+      r[k].forEach((e, i, arr) => {
+        if (e && e.mb == null) {
+          const prev = arr[i - 1];
+          const cfg = cxNormCfg(r.cfg || {});
+          e.mb = next++;
+          e.mbType = k === 'warmupItems' ? 'warm' : k === 'cooldownItems' ? 'cool' : 'a';
+          e.mbName = k === 'warmupItems' ? '🔥 Calentamiento' : k === 'cooldownItems' ? '🧘 Enfriamiento' : '💪 Ejercicios adicionales';
+          e.block = k === 'finisherItems' ? 'final' : 'principal';
+          mbSetTime(e, mbLegacyTime(e), cfg);
+        }
+      });
+    });
+    return r;
+  }
+  if (!r.exercises.length && !(r.warmupItems || []).length && !(r.finisherItems || []).length) return r;
+  ['warmupItems','finisherItems','cooldownItems'].forEach(k => { if (!Array.isArray(r[k])) r[k] = []; });
+  ['warmupItems','exercises','finisherItems','cooldownItems'].forEach(k => {
+    r[k] = r[k].filter(Boolean).map(src => {
+      const e = copyData(src);
+      e.name = e.name || e.nombre || '';
+      normalizePlan(e);
+      e._legacySec = mbLegacyTime(e);
+      return e;
+    });
+  });
+  const cfgBase = r.cfg || {
+    equip: window.FitIALib && FitIALib.savedEquip ? (FitIALib.savedEquip() || []) : [],
+    focus: ['full'], level: S.profile.level || 'principiante', xlStrict: true
+  };
+  const mainSec = (r.exercises || []).concat(r.finisherItems || []).reduce((a,e) => a + e._legacySec, 0);
+  const oldTotal = mbAll(r).reduce((a,e) => a + (e._legacySec || 0), 0);
+  const legacyEstimate = !r.cx
+    ? mainSec + positive(r.warmupMin || parseTimeText(r.warmup || '') / 60) * 60 + positive(r.cooldownMin || parseTimeText(r.cooldown || '') / 60) * 60
+    : oldTotal;
+  let minutes = Math.round(positive(r.targetMin) || positive(r.cfg && r.cfg.minutes) || Math.max(5, legacyEstimate / 60 + (legacyEstimate && !r.cx && !r.warmupMin ? 4 : 0)));
+  minutes = clamp(minutes || 30, 5, 240);
+  const cfg = cxNormCfg({ ...cfgBase, minutes: clamp(minutes, 5, 120) });
+
+  if (!r.warmupItems.length) r.warmupItems = [cxItem(cxByName('Calentamiento articular') ? 'Calentamiento articular' : 'Caminar', { time: positive(r.warmupMin) * 60 || 60 })];
+  if (!r.cooldownItems.length) r.cooldownItems = [cxItem(cxByName('Postura del niño') ? 'Postura del niño' : 'Respiración y relajación', { time: positive(r.cooldownMin) * 60 || 60 })];
+
+  const groups = [];
+  let id = 1;
+  const add = (type, title, entries) => {
+    const g = { id:id++, type, title, entries };
+    groups.push(g);
+    entries.forEach(e => { e.mb=g.id; e.mbType=type; e.mbName=title; });
+    return g;
+  };
+  add('warm', '🔥 Calentamiento', r.warmupItems);
+  let strengthIndex = 0, current = null, currentCat = '';
+  r.exercises.forEach(e => {
+    const lib = cxByName(e.name);
+    const t = lib ? mbType(lib) : 'fuerza';
+    const cat = t === 'caminar' ? 'walk' : t === 'caminar' || t === 'cardio' ? 'cardio' : t === 'box' ? 'box' :
+      ['movilidad','estiramiento'].includes(t) ? 'mob' : lib && lib.m === 'Core' ? 'core' : 'strength';
+    const limit = cat === 'walk' ? 1 : 2;
+    if (!current || cat !== currentCat || current.entries.length >= limit) {
+      let type, title;
+      if (cat === 'walk') { type='walk'; title='🚶 Caminata'; }
+      else if (cat === 'cardio') { type='cardio'; title='🏃 Cardio'; }
+      else if (cat === 'box') { type='box'; title='🥊 Box'; }
+      else if (cat === 'mob') { type='mob'; title='🧘 Movilidad'; }
+      else if (cat === 'core') { type='core'; title='🧱 Core'; }
+      else { type=['a','b','c'][strengthIndex % 3]; title='💪 Fuerza ' + String.fromCharCode(65 + (strengthIndex % 26)); strengthIndex++; }
+      current = add(type, title, [e]);
+      currentCat = cat;
+    } else {
+      current.entries.push(e);
+      e.mb=current.id; e.mbType=current.type; e.mbName=current.title;
+    }
+    e.block = 'principal';
+  });
+  if (r.finisherItems.length) {
+    add('c', '⚡ Finalizador', r.finisherItems);
+    r.finisherItems.forEach(e => e.block='final');
+  }
+  add('cool', '🧘 Enfriamiento', r.cooldownItems);
+
+  const total = minutes * 60;
+  const edge = Math.max(30, Math.min(r.warmupItems.length ? 300 : 60, Math.round(total * 0.1 / 60) * 60 || 30));
+  const weights = groups.map((g, i) => {
+    if (i === 0 && !r.cx && positive(r.warmupMin)) return positive(r.warmupMin) * 60;
+    if (i === groups.length - 1 && !r.cx && positive(r.cooldownMin)) return positive(r.cooldownMin) * 60;
+    if ((i === 0 || i === groups.length - 1) && !r.cx) return edge;
+    return Math.max(15, g.entries.reduce((a,e) => a + (e._legacySec || 60), 0));
+  });
+  // Asignación en segundos; con suficientes minutos, cada bloque dura minutos completos.
+  const unit = minutes >= groups.length ? 60 : 1;
+  const targetUnits = Math.floor(total / unit);
+  const sumW = weights.reduce((a,b) => a+b, 0) || 1;
+  const base = targetUnits >= groups.length ? 1 : 0;
+  const alloc = weights.map(w => base + Math.floor((targetUnits - base * groups.length) * w / sumW));
+  let left = targetUnits - alloc.reduce((a,b) => a+b, 0);
+  for (let i=0; left>0; i=(i+1)%alloc.length, left--) alloc[i]++;
+  groups.forEach((g,i) => {
+    const sec = alloc[i] * unit;
+    let used = 0;
+    const ws = g.entries.map(e => Math.max(1,e._legacySec || 60));
+    const sum = ws.reduce((a,b) => a+b,0);
+    g.entries.forEach((e,j) => {
+      const t = j === g.entries.length-1 ? sec-used : Math.floor(sec*ws[j]/sum);
+      used += t;
+      delete e._legacySec;
+      e.mbNote = mbNote(cxByName(e.name), g.type);
+      mbSetTime(e, t, cfg);
+      mbSetHint(e);
+    });
+  });
+  r.cx = 1; r.quick = true; r.multi = 1; r.timing = 2; r.migratedBlocks = 1;
+  r.id = r.id || uid();
+  r.cfg = cfg;
+  r.targetMin = minutes;
+  return cxRefresh(r);
+}
+function mbSavedMatch(r) {
+  return r && r.id ? (S.routines || []).findIndex(x => x.id === r.id) : -1;
+}
+function mbSyncDay(d) {
+  if (!d || !d.rutina) return;
+  const day = mbDay(d.rutina, d.nombre);
+  d.ejercicios = day.ejercicios;
+  d.minutos = day.minutos;
+  d.calentamiento = '';
+  d.enfriamiento = '';
+}
+function mbEnsurePlan(plan) {
+  if (!plan || !Array.isArray(plan.dias)) return plan;
+  let changed = false;
+  plan.dias.forEach(d => {
+    if (!d) return;
+    if (!d.rutina) {
+      const warm = parseTimeText(d.calentamiento || '') / 60;
+      const cool = parseTimeText(d.enfriamiento || '') / 60;
+      d.rutina = {
+        id: uid(), name: d.nombre || 'Día del plan', quick: true,
+        targetMin: positive(d.minutos) || undefined,
+        warmupMin: warm || 3, cooldownMin: cool || 3,
+        warmup: d.calentamiento || '', cooldown: d.enfriamiento || '',
+        exercises: (d.ejercicios || []).map(e => rx(e.nombre || e.name || '', num(e.series,3), String(e.reps || '10'), num(e.descanso,60), e.grupo ? {group:e.grupo} : {}))
+      };
+      changed = true;
+    }
+    if (!d.rutina.multi) { mbEnsure(d.rutina); changed = true; }
+    if (changed && d.rutina.multi) mbSyncDay(d);
+  });
+  // Sincroniza los días migrados que se procesaron antes de otros cambios.
+  plan.dias.forEach(d => {
+    if (d && d.rutina && d.rutina.migratedBlocks && (!d.ejercicios || !d.ejercicios.length || d.calentamiento || d.enfriamiento)) {
+      mbSyncDay(d); changed = true;
+    }
+  });
+  if (changed && S.lastPlan === plan) save();
+  return plan;
+}
+
+function mbChoices(r, block, i) {
+  mbEnsure(r);
+  const list = mbGetList(r, block), old = list[i];
+  if (!old) return [];
+  const cfg = cxNormCfg(r.cfg || {});
+  const p = mbPool(cfg);
+  const names = new Set(mbAll(r).map(e => e.name));
+  let primary = [];
+  if (block === 'warm') primary = p.movilidad.concat(p.cardio.filter(e => /jumping jacks|marcha|camin/i.test(e.n)), p.caminar.slice(0,4));
+  else if (block === 'cool') primary = p.estiramiento.concat(p.movilidad);
+  else if (window.FitIALib) {
+    try { primary = mbSwapOptions(r, block, i); } catch (_) { primary = []; }
+  }
+  const lib = cxByName(old.name) || {};
+  let same = [];
+  if (block !== 'warm' && block !== 'cool') {
+    if (old.mbType === 'walk') same = p.caminar;
+    else if (old.mbType === 'cardio') same = p.cardio.concat(p.caminar);
+    else if (old.mbType === 'box') same = p.box;
+    else if (old.mbType === 'mob') same = p.movilidad.concat(p.estiramiento);
+    else if (window.FitIAParts && old.focus && FitIAParts.isDetail(old.focus)) same = p.fuerza.concat(p.calistenia).filter(e => FitIAParts.matches(e,old.focus));
+    else same = p.fuerza.concat(p.calistenia,p.hiit).filter(e => e.m === lib.m);
+  }
+  const seen = new Set(), fams = new Set(), first = [], second = [];
+  const valid = e => e && !names.has(e.n) && e.n !== old.name && !seen.has(e.n) && seen.add(e.n);
+  for (const e of primary.concat(same)) {
+    if (!valid(e)) continue;
+    const f = mbFam(e.n);
+    if (!fams.has(f)) { fams.add(f); first.push(e); } else second.push(e);
+    if (first.length >= 16) break;
+  }
+  let out = first.concat(second).slice(0,40);
+  if (!out.length) {
+    const fallback = p.fuerza.concat(p.calistenia,p.movilidad,p.caminar,p.cardio);
+    out = fallback.filter(e => e && !names.has(e.n) && e.n !== old.name && (!lib.m || e.m === lib.m)).slice(0,12);
+    if (!out.length) out = fallback.filter(e => e && !names.has(e.n) && e.n !== old.name).slice(0,12);
+  }
+  return out;
+}
+function mbReplace(r, block, i, name) {
+  if (!r) return false;
+  mbEnsure(r);
+  const list = mbGetList(r,block), old = list[i];
+  if (!old) return false;
+  const opts = mbChoices(r,block,i);
+  let pick = name ? opts.find(e => e.n === name) : opts[0];
+  // También acepta una alternativa válida elegida antes de volver a ordenar las opciones.
+  if (!pick && name && name !== old.name) {
+    const e = cxByName(name), cfg = cxNormCfg(r.cfg || {});
+    if (e && cxUsable(e,cfg) && !mbAll(r).some(x => x.name === name)) {
+      const sameMuscle = e.m === (cxByName(old.name) || {}).m;
+      const samePart = window.FitIAParts && old.focus && FitIAParts.isDetail(old.focus) && FitIAParts.matches(e,old.focus);
+      const edge = (block === 'warm' || block === 'cool') && ['movilidad','estiramiento','caminar','cardio'].includes(mbType(e));
+      if (sameMuscle || samePart || edge) pick=e;
+    }
+  }
+  if (!pick) return false;
+  const cfg = cxNormCfg(r.cfg || {});
+  const total = cxExSec(old);
+  const n = {
+    name:pick.n, kg:0, focus:old.focus || '', block:old.block || 'principal',
+    mb:old.mb, mbType:old.mbType || 'a', mbName:old.mbName || '💪 Bloque principal',
+    group:old.group || '', rpe:old.rpe
+  };
+  n.mbNote=mbNote(pick,n.mbType);
+  mbSetTime(n,total,cfg);
+  mbSetHint(n);
+  list[i]=n;
+  cxRefresh(r);
+  return true;
+}
+
+function mbPersist(r, opts = {}) {
+  if (!r) return false;
+  if (!r.id) r.id=uid();
+  const clean=copyData(r);
+  delete clean.fallback;
+  let found=false;
+  const idx=mbSavedMatch(r);
+  if(idx>=0){S.routines[idx]=copyData(clean);found=true;}
+  if(S.coachPlan && Array.isArray(S.coachPlan.days)){
+    S.coachPlan.days.forEach(d=>{
+      if(d.routine && d.routine.id===r.id){
+        if(d.routine!==r) Object.assign(d.routine,copyData(clean));
+        found=true;
+      }
+    });
+  }
+  if(S.lastPlan && Array.isArray(S.lastPlan.dias)){
+    S.lastPlan.dias.forEach(d=>{
+      if(d.rutina && d.rutina.id===r.id){
+        if(d.rutina!==r)Object.assign(d.rutina,copyData(clean));
+        mbSyncDay(d);found=true;
+      }
+    });
+  }
+  if(!found && !opts.onlyExisting){
+    const stored=copyData(clean);stored.savedName=stored.name;
+    S.routines.push(stored);found=true;
+  }
+  save();
+  return found;
+}
+function mbPersistExisting(r) {
+  const exists=mbSavedMatch(r)>=0 ||
+    !!(S.coachPlan && (S.coachPlan.days||[]).some(d=>d.routine && d.routine.id===r.id)) ||
+    !!(S.lastPlan && (S.lastPlan.dias||[]).some(d=>d.rutina && d.rutina.id===r.id));
+  if(exists)mbPersist(r,{onlyExisting:true});
+}
+
+function mbOpenChoices(r, block, i, apply, cancelled) {
+  mbEnsure(r);
+  const old=mbGetList(r,block)[i];
+  if(!old)return;
+  const opts=mbChoices(r,block,i);
+  let applied=false;
+  const sh=openSheet('↻ Cambiar '+esc(old.name),opts.length?
+    '<p class="small muted">Alternativas para este bloque, con tu equipo y sin las zonas que quieres evitar. El tiempo del bloque no cambiará.</p>'+
+    opts.slice(0,12).map(e=>'<button type="button" class="opt" data-swap-name="'+esc(e.n)+'">'+(window.FitIAImages?FitIAImages.html(e.n,'sm'):'')+'<div><b>'+esc(e.n)+'</b><small>'+esc(e.m)+' · '+esc(e.e)+'</small></div></button>').join(''):
+    '<div class="empty">No hay otro ejercicio parecido con tu equipo y tus zonas a evitar.</div>',
+    {onClose:()=>{if(!applied && cancelled)cancelled();}});
+  sh.el.classList.add('swap-sheet');
+  sh.el.style.setProperty('z-index','73','important');
+  const prev=sh.el.previousElementSibling;
+  if(prev && prev.classList.contains('sheet-bg')){prev.classList.add('swap-sheet-bg');prev.style.setProperty('z-index','72','important');}
+  sh.el.onclick=ev=>{
+    const b=ev.target.closest('[data-swap-name]');if(!b)return;
+    ev.stopPropagation();
+    const name=b.dataset.swapName;
+    applied=true;
+    const ok=apply(name);
+    if(ok===false){applied=false;toast('No se pudo cambiar el ejercicio. Elige otra alternativa.');return;}
+    sh.close();
+    toast('Ejercicio cambiado y guardado');
+  };
+  return sh;
+}
+
+/* ---------- cambio de ejercicios durante el entrenamiento ---------- */
+function mbTrainLabels(t) {
+  if(!t || !t.cx || !t.cx.source)return;
+  const src=t.cx.source;
+  const labels=new Map(), lookup=new Map();
+  [['warm',src.warmupItems],['main',src.exercises],['final',src.finisherItems],['cool',src.cooldownItems]].forEach(([part,list])=>{
+    (list||[]).forEach((e,i)=>lookup.set(part+':'+i,e));
+  });
+  mbBlocks(src).forEach((b,i)=>b.entries.forEach(({e})=>labels.set(e,(i+1)+'. '+b.title+' · '+mbDur(b.sec))));
+  const apply=(x)=>{
+    const e=lookup.get(x.srcKey);if(!e)return;
+    x.mbLabel=labels.get(e)||'';
+  };
+  t.ex.forEach(apply);
+  (t.cx.warm||[]).forEach(apply);
+  (t.cx.cool||[]).forEach(apply);
+  t.cx.total=cxSessionSeconds(src);
+  return lookup;
+}
+function mbAttachTraining(t,src) {
+  if(!t || !src || !src.multi)return;
+  if(!t.cx)t.cx={boxing:src.boxing||null,finisher:[],warm:copyData(src.warmupItems||[]),cool:copyData(src.cooldownItems||[]),total:cxSessionSeconds(src)};
+  t.cx.source=copyData(src);
+  t.cx.warm.forEach((e,i)=>e.srcKey='warm:'+i);
+  t.cx.cool.forEach((e,i)=>e.srcKey='cool:'+i);
+  const keys=(src.exercises||[]).map((e,i)=>'main:'+i).concat((src.finisherItems||[]).map((e,i)=>'final:'+i));
+  t.ex.forEach((x,i)=>{if(keys[i])x.srcKey=keys[i];});
+  mbTrainLabels(t);
+}
+function mbTrainTarget(t,x) {
+  if(!t || !t.cx || !t.cx.source || !x || !x.srcKey)return null;
+  const [part,index]=x.srcKey.split(':');
+  const i=Number(index);
+  if(!mbGetList(t.cx.source,part)[i])return null;
+  return {r:t.cx.source,part,i};
+}
+function mbTrainSwap(t,x,after,cancelled) {
+  const target=mbTrainTarget(t,x);
+  if(!target){toast('Agrega este ejercicio desde la selección de ejercicios.');if(cancelled)cancelled();return;}
+  if(WORK){toast('Termina o cancela primero la serie que está en curso');if(cancelled)cancelled();return;}
+  const {r,part,i}=target;
+  mbOpenChoices(r,part,i,name=>{
+    const old=copyData(mbGetList(r,part)[i]);
+    if(!mbReplace(r,part,i,name))return false;
+    let n=mbGetList(r,part)[i];
+    const guided=t.cx.guide;
+    const done=(x.sets||[]).filter(z=>z.done).length;
+    const started=done>0 || !!x._guideDone || !!(guided && guided.steps.slice(0,guided.idx).some(z=>z.ex===x));
+
+    // Si el ejercicio ya comenzó, conserva sus series y el progreso realizado.
+    if(started){
+      const keep=copyData(old);
+      keep.name=n.name;keep.kg=0;keep.mbNote=n.mbNote;keep.notes=n.notes;
+      ['combos','tempo','pattern','cues','img','image'].forEach(k=>delete keep[k]);
+      mbSetHint(keep);
+      mbGetList(r,part)[i]=keep;n=keep;cxRefresh(r);
+    }
+
+    let replacement;
+    if(part==='warm'||part==='cool'){
+      replacement={...copyData(n),srcKey:x.srcKey,mbLabel:x.mbLabel};
+    }else{
+      replacement=trainingExercise(n);
+      Object.assign(replacement,{cxCoach:true,cxWork:cxWorkSec(n),transition:positive(n.transition),cxFinal:part==='final',srcKey:x.srcKey,mbLabel:x.mbLabel});
+      if(started){
+        (x.sets||[]).forEach((z,j)=>{if(z.done && replacement.sets[j])replacement.sets[j]={...z,done:true};});
+        // Mantener la identidad de las series usadas por la guía en curso.
+        for(let j=0;j<replacement.sets.length;j++){
+          if(x.sets && x.sets[j]){Object.assign(x.sets[j],replacement.sets[j]);replacement.sets[j]=x.sets[j];}
+        }
+      }
+    }
+    Object.keys(x).forEach(k=>delete x[k]);
+    Object.assign(x,replacement);
+
+    if(guided){
+      if(!started){
+        const before=guided.steps.slice(0,guided.idx);
+        const pending=guided.steps.slice(guided.idx);
+        const pos=pending.map((z,j)=>z.ex===x?j:-1).filter(j=>j>=0);
+        if(pos.length){
+          const current=pending[0];
+          let elapsed=current && current.ex===x ? Math.max(0,current.sec*1000-guided.leftMs):0;
+          const fresh=cxGuideSteps(t).filter(z=>z.ex===x);
+          guided.steps=before.concat(pending.slice(0,pos[0]),fresh,pending.slice(pos[pos.length-1]+1));
+          // Descuenta los segundos que ya pasaron en el paso actual.
+          while(guided.idx<guided.steps.length){
+            const z=guided.steps[guided.idx];
+            if(elapsed>0 && z.ex===x && elapsed>=z.sec*1000){
+              elapsed-=z.sec*1000;
+              if(z.set){if(z.isEdge)x._guideDone=true;else z.set.done=true;}
+              guided.idx++;
+              continue;
+            }
+            guided.leftMs=z.sec*1000-(z.ex===x?elapsed:0);
+            break;
+          }
+          if(guided.idx>=guided.steps.length)guided.leftMs=0;
+        }
+      }else{
+        guided.steps.forEach(z=>{
+          if(z.ex===x){
+            z.name=n.name;
+            if(z.kind!=='TRANSICIÓN'&&z.kind!=='DESCANSO')z.notes=n.notes||'';
+          }
+        });
+      }
+    }
+    mbTrainLabels(t);
+    if(guided)guided.steps.forEach(z=>{if(z.ex&&z.ex.mbLabel)z.phase=z.ex.mbLabel;});
+    t.warmup=r.warmup;t.cooldown=r.cooldown;
+    mbPersist(r);
+    if(after)after();
+    return true;
+  },cancelled);
 }
 
 /* ---------- cambiar ejercicio ---------- */
@@ -2114,6 +2594,8 @@ function cxSwapOptions(r, block, i) {
   return pool;
 }
 function cxSwap(r, block, i, name) {
+  if (r) mbEnsure(r);
+  if (r && r.multi) return mbReplace(r, block, i, name);
   if (r && r.multi) {
     const list = block === 'final' ? r.finisherItems : r.exercises;
     const old = list[i]; if (!old) return false;
@@ -2377,6 +2859,10 @@ function cxHowHtml(name) {
   return '<details class="cx-how"><summary>Cómo se hace</summary><ul>' + c.cues.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul><div class="cx-mistake">⚠️ Error común: ' + esc(c.mistake) + '</div></details>';
 }
 function cxPresc(e) {
+  const base = cxPrescBase(e);
+  return base + (e.repHint ? ' · ' + esc(e.repHint) : '');
+}
+function cxPrescBase(e) {
   const s = Math.max(1, Math.round(num(e.sets, 1)));
   const unit = e.type === 'rounds' ? (s === 1 ? 'round' : 'rounds') : (s === 1 ? 'serie' : 'series');
   let work;
@@ -2434,6 +2920,7 @@ function cxDurationNote(r, editable) {
   return h;
 }
 function cxSessionHtml(r, opts = {}) {
+  mbEnsure(r);
   const editable = opts.editable !== false;
   cxRefresh(r);
   const cfg = cxNormCfg(r.cfg || {});
@@ -2604,7 +3091,10 @@ function cxSheet(opts = {}) {
       const c = b.closest('[data-cx]'); if (!c) return;
       const i = +c.dataset.cx, block = c.dataset.block;
       if (a === 'remove') { (block === 'final' ? r.finisherItems : r.exercises).splice(i, 1); cxRefresh(r); }
-      if (a === 'swap') { cxSwapSheet(r, block, i, () => { const sc = body.scrollTop; result(); body.scrollTop = sc; }); return; }
+      if (a === 'swap') { cxSwapSheet(r, block, i, () => {
+        if (mbSavedMatch(r) >= 0) saved = true;
+        const sc = body.scrollTop; result(); body.scrollTop = sc;
+      }); return; }
       const sc = body.scrollTop; result(); body.scrollTop = sc;
     };
     $('#cxAgain', body).onclick = generate;
@@ -2635,24 +3125,61 @@ sh.close(); go('hoy'); toast('Plan guardado: revisa tu entreno de hoy');
     body.scrollTop = 0;
   };
   if (opts.viewPlan && cxActivePlan()) { plan = cxActivePlan(); planView(); }
-  else if (opts.routine) { r = copyData(opts.routine); saved = !!S.routines.find(x => x.id === r.id); CX_LAST = r; result(); }
+  else if (opts.routine) { if (!opts.routine.multi) { mbEnsure(opts.routine); mbPersistExisting(opts.routine); } r = copyData(opts.routine); saved = !!S.routines.find(x => x.id === r.id); CX_LAST = r; result(); }
   else config();
   return sh;
 }
 function cxSwapSheet(r, block, i, done) {
-  const list = block === 'final' ? r.finisherItems : r.exercises;
-  const old = list[i];
-  const opts = cxSwapOptions(r, block, i);
-  const sh = openSheet('↻ Cambiar ' + esc(old.name), opts.length ? '<p class="small muted">Alternativas para el mismo músculo, con tu equipo y sin las zonas que quieres evitar.</p>' + opts.slice(0, 12).map(e => '<button class="opt" data-n="' + esc(e.n) + '"><span class="e">' + e.i + '</span><div>' + esc(e.n) + '<small>' + esc(e.m) + ' · ' + esc(e.e) + '</small></div></button>').join('') : '<div class="empty">No hay otro ejercicio parecido con tu equipo y tus zonas a evitar.</div>');
-  sh.el.onclick = (ev) => { const b = ev.target.closest('[data-n]'); if (!b) return; cxSwap(r, block, i, b.dataset.n); sh.close(); done && done(); };
+  mbEnsure(r);
+  return mbOpenChoices(r, block, i, name => {
+    if (!cxSwap(r, block, i, name)) return false;
+    mbPersist(r);
+    if (done) done();
+    return true;
+  });
 }
 
 /* ver un día del plan */
 function cxPlanDaySheet(plan, idx, active) {
   const d = plan.days[idx]; if (!d) return;
   const r = d.routine;
-  const sh = openSheet(esc(CX_WD_FULL[d.weekday]) + ' ' + fmtShort(d.date), cxSessionHtml(r, { editable: false }), { footer: '<button class="btn block" id="cxdSave">💾 Guardar en Mis rutinas</button><button class="btn primary block" id="cxdStart">▶ Entrenar ahora</button>' });
-  sh.el.onclick = (ev) => { if (ev.target.closest('[data-cxact="rounds"]')) cxStartRounds(r); };
+  if (!r.multi) { mbEnsure(r); mbPersistExisting(r); }
+  const sh = openSheet(esc(CX_WD_FULL[d.weekday]) + ' ' + fmtShort(d.date), cxSessionHtml(r, { editable: true }), { footer: '<button class="btn block" id="cxdSave">💾 Guardar en Mis rutinas</button><button class="btn primary block" id="cxdStart">▶ Entrenar ahora</button>' });
+  const redraw=()=>{
+    const body=$('.body',sh.el),top=body.scrollTop;
+    body.innerHTML=cxSessionHtml(r,{editable:true});body.scrollTop=top;
+  };
+  sh.el.onclick = (ev) => {
+    if (ev.target.closest('[data-cxact="rounds"]')) cxStartRounds(r);
+    const b = ev.target.closest('[data-cxact="swap"]');
+    if (b) {
+      const card = b.closest('[data-cx]'); if (!card) return;
+      const name = $('#cxName', sh.el); if (name && name.value.trim()) r.name = name.value.trim();
+      mbOpenChoices(r, card.dataset.block, +card.dataset.cx, chosen => {
+        if (!cxSwap(r, card.dataset.block, +card.dataset.cx, chosen)) return false;
+        mbPersist(r); redraw(); return true;
+      });
+    }
+    const rm=ev.target.closest('[data-cxact="remove"]');
+    if(rm){
+      const card=rm.closest('[data-cx]');
+      if(card && card.dataset.block!=='warm'&&card.dataset.block!=='cool'){
+        const list=mbGetList(r,card.dataset.block);list.splice(+card.dataset.cx,1);
+        mbRefit(r,{...(r.cfg||{}),minutes:r.targetMin||30});mbPersist(r);redraw();
+      }
+    }
+    if(ev.target.closest('[data-cxact="fit-time"]')){cxFitSession(r,cxNormCfg({...(r.cfg||{}),minutes:r.targetMin||30}));mbPersist(r);redraw();}
+  };
+  sh.el.oninput=(ev)=>{
+    const t=ev.target;
+    if(t.id==='cxName'){r.name=t.value;return;}
+    const card=t.closest('[data-cx]');if(!card||!t.dataset.f)return;
+    const e=mbGetList(r,card.dataset.block)[+card.dataset.cx];if(!e)return;
+    const f=t.dataset.f;e[f]=f==='reps'?t.value:t.value===''?'':positive(t.value);
+    if(f==='sets')e.sets=Math.max(1,Math.round(num(e.sets,1)));
+    cxRefresh(r);
+  };
+  sh.el.onchange=(ev)=>{if(ev.target.matches('#cxName,[data-f]'))mbPersist(r);};
   $('#cxdSave', sh.el).onclick = () => { cxSaveRoutine(r); toast('Rutina guardada en Mis rutinas'); };
   $('#cxdStart', sh.el).onclick = () => cxStartSession(r);
 }
@@ -2738,7 +3265,7 @@ function cxGuideSteps(t) {
     const pending = sets.map((s, i) => ({ s, i })).filter(x => !x.s.done);
     if (!pending.length) return;
     const tr = positive(e.transition);
-    if (tr && pending.length === sets.length) steps.push({ kind: 'TRANSICIÓN', sec: tr, phase, name: e.name, notes: 'Prepárate para el siguiente ejercicio.' });
+    if (tr && pending.length === sets.length) steps.push({ kind: 'TRANSICIÓN', sec: tr, phase, name: e.name, notes: 'Prepárate para el siguiente ejercicio.', ex: e });
     pending.forEach((x, j) => {
       const work = workFn(e, x.s);
       steps.push({
@@ -2748,7 +3275,7 @@ function cxGuideSteps(t) {
       });
       if (x.i < sets.length - 1) {
         const rest = isEdge ? positive(e.rest) : (x.s.rest === '' || x.s.rest == null ? positive(e.rest) : positive(x.s.rest));
-        if (rest > 0) steps.push({ kind: 'DESCANSO', sec: rest, phase, name: e.name, notes: e.group && /caminata|cardio/i.test(e.group) ? 'Recupera el ritmo suavemente.' : 'Descansa y toma agua.' });
+        if (rest > 0) steps.push({ kind: 'DESCANSO', sec: rest, phase, name: e.name, ex: e, notes: e.group && /caminata|cardio/i.test(e.group) ? 'Recupera el ritmo suavemente.' : 'Descansa y toma agua.' });
       }
     });
   };
@@ -2828,7 +3355,10 @@ function cxOpenGuide() {
         '<div class="phase" style="margin-top:16px">' + esc(st.kind) + '</div>' + (window.FitIAImages && st.name ? FitIAImages.html(st.name, 'guide') : '') + '<h2>' + esc(st.name) + '</h2>' +
         (st.detail ? '<div class="small">' + esc(st.detail) + '</div>' : '') +
         '<div class="bigtime" id="cgTime" style="margin:22px 0">' + fmtT(Math.ceil(g.leftMs / 1000)) + '</div>' +
-        (st.notes ? '<p class="small muted">' + esc(st.notes) + '</p>' : '') + '</div>' +
+        (st.ex && st.ex.repHint && st.kind !== 'TRANSICIÓN' && st.kind !== 'DESCANSO' ? '<p class="small">' + esc(st.ex.repHint) + '</p>' : '') +
+        (st.notes ? '<p class="small muted">' + esc(st.notes) + '</p>' : '') +
+        (st.name && exByName(st.name) ? cxHowHtml(st.name) : '') +
+        (st.ex && t.cx.source && st.ex.srcKey ? '<button type="button" class="btn block" id="cgSwap" style="margin-top:10px">↻ Cambiar ejercicio</button>' : '') + '</div>' +
         (next ? '<div class="card tight"><span class="small muted">Después</span><div><b>' + esc(next.name) + '</b> · ' + esc(next.detail || fmtDur(next.sec)) + '</div></div>' : '') +
         '<div class="row" style="margin-top:16px"><button class="btn primary block" id="cgPause">' + (g.running ? '⏸ Pausar' : '▶ Continuar') + '</button><button class="btn" id="cgSkip">Saltar paso</button></div>' +
         '<p class="small muted" style="margin-top:14px">La sesión avanza sola por el calentamiento, los ejercicios, los descansos y la vuelta a la calma. Si saltas pasos, terminarás antes del tiempo elegido.</p>'
@@ -2837,6 +3367,17 @@ function cxOpenGuide() {
     $('#cgClose', m).onclick = close;
     if ($('#cgVoice', m)) $('#cgVoice', m).onclick = () => { S.settings.voice = !S.settings.voice; save(); renderGuide(); if (S.settings.voice) speak('Coach de voz activado'); };
     $('#cgManual', m).onclick = close;
+    if ($('#cgSwap', m)) $('#cgSwap', m).onclick = () => {
+      tick(false);
+      const was = g.running;
+      g.running = false; g.last = Date.now();
+      const resume = () => {
+        g.running = was && g.idx < g.steps.length;
+        g.last = Date.now();
+        renderGuide();
+      };
+      mbTrainSwap(t, g.steps[g.idx].ex, resume, resume);
+    };
     if ($('#cgPause', m)) $('#cgPause', m).onclick = () => { tick(false); g.running = !g.running; g.last = Date.now(); renderGuide(); };
     if ($('#cgSkip', m)) $('#cgSkip', m).onclick = () => { finishStep(true); g.last = Date.now(); renderGuide(); };
     if ($('#cgFinish', m)) $('#cgFinish', m).onclick = () => { close(); finishTraining(); };
@@ -2875,6 +3416,11 @@ startTraining = function (id, transient = null) {
   const before = TRAIN;
   let arg = transient;
   const src0 = transient || S.routines.find(x => x.id === id);
+  if (src0 && !TRAIN && !src0.multi && (src0.exercises || []).length) {
+    mbEnsure(src0);
+    mbPersistExisting(src0);
+    arg = copyData(src0);
+  }
   if (src0 && src0.cx && (src0.finisherItems || []).length) {
     arg = copyData(src0);
     arg.exercises = (arg.exercises || []).concat(src0.finisherItems.map(e => ({ ...e, block: 'final' })));
@@ -2904,6 +3450,7 @@ startTraining = function (id, transient = null) {
       TRAIN.cx.warm.forEach(x => x.mbLabel=labels[x.mb] || '');
       TRAIN.cx.cool.forEach(x => x.mbLabel=labels[x.mb] || '');
     }
+    if (TRAIN && src && src.multi) mbAttachTraining(TRAIN, src);
     if (TRAIN.cx && $("#trainScreen")) drawTrain();
   }
 };
@@ -2933,6 +3480,19 @@ drawTrain = function () {
   }
   const card = $('.card h2', m)?.closest('.card');
   if (card && exByName(e.name) && !$('.cx-how', card)) card.insertAdjacentHTML('beforeend', cxHowHtml(e.name));
+  if (card && TRAIN.cx && TRAIN.cx.source && e.srcKey) {
+    const lookup = mbTrainLabels(TRAIN);
+    const planned = lookup && lookup.get(e.srcKey);
+    const template = document.createDocumentFragment();
+    const holder = document.createElement('div');
+    holder.innerHTML = (window.FitIAImages ? FitIAImages.html(e.name, 'guide') : '') +
+      (planned ? '<div class="cx-presc" style="margin:8px 0">' + cxPresc(planned) + '</div>' : '') +
+      '<button type="button" class="btn block" id="trSwap" style="margin:8px 0">↻ Cambiar ejercicio</button>';
+    while (holder.firstChild) template.appendChild(holder.firstChild);
+    card.firstElementChild.after(template);
+    const swap = $('#trSwap', card);
+    if (swap) swap.onclick = () => { const t=TRAIN; mbTrainSwap(t, t.ex[t.idx], () => { if(TRAIN===t)drawTrain(); }); };
+  }
   if (TRAIN.cx && TRAIN.cx.boxing && !$('#cxRoundsBtn', m)) {
     const chips = $('.chips', m);
     if (chips) chips.insertAdjacentHTML('afterend', '<button class="btn block" id="cxRoundsBtn" style="margin-bottom:10px">🥊 Rounds con timer · ' + TRAIN.cx.boxing.rounds + ' rounds' + (TRAIN.cx.boxing.sequence ? '' : ' de ' + fmtDur(TRAIN.cx.boxing.work)) + '</button>');
@@ -2957,7 +3517,7 @@ viewRutinas = function () {
     const anchor = '<button class="btn primary block" data-act="routine-new"';
     h = h.replace(anchor, cxPlanCardHtml('rutinas') + anchor);
     S.routines.forEach(r => {
-      if (!r.cx) return;
+      if (!(r.exercises || []).length) return;
       const btn = '<button class="btn primary block" data-act="train-start" data-id="' + r.id + '">▶️ Entrenar ahora</button><button class="btn" data-act="routine-edit" data-id="' + r.id + '">Editar</button></div>';
       const i = h.indexOf('data-id="' + r.id + '">▶️ Entrenar ahora');
       if (i < 0) return;
@@ -3005,8 +3565,31 @@ document.addEventListener('click', async (ev) => {
   }
 });
 
+
+const _legacyQrGenerate = qrGenerate;
+qrGenerate = async function(cfg) {
+  const r = await _legacyQrGenerate(cfg);
+  if (r && !r.multi) { r.cfg = r.cfg || copyData(cfg); mbEnsure(r); }
+  return r;
+};
+const _legacyQrLocal=qrLocal;
+qrLocal=function(cfg){const r=_legacyQrLocal(cfg);if(r&&!r.multi){r.cfg=r.cfg||copyData(cfg);mbEnsure(r);}return r;};
+const _legacyLocalPlan=localPlan;
+localPlan=function(){return mbEnsurePlan(_legacyLocalPlan());};
+
+const _mbPlanView=cxPlanDaySheet;
+function mbMigrateCoachPlan(p){
+ if(!p||!Array.isArray(p.days))return p;
+ let changed=false;
+ p.days.forEach(d=>{if(d.routine&&!d.routine.multi){mbEnsure(d.routine);changed=true;}});
+ if(changed&&p===S.coachPlan)save();
+ return p;
+}
+const _activeCoachPlan=cxActivePlan;
+cxActivePlan=function(){return mbMigrateCoachPlan(_activeCoachPlan());};
+
 Object.assign(window, { cxExSec, cxTrainWork, cxTrainRest, cxStartPause });
-window.FitIABlocks = { focusedSamples: mbFocusedSamples, build: mbBuild, template: mbTemplate, count: mbCount, prompt: MB_PROMPT, promptBlocks: mbPromptBlocks, blocks: mbBlocks, day: mbDay, dayHtml: mbPlanDayHtml, planCfg: mbPlanCfg, refit: mbRefit, seconds: cxSessionSeconds, refresh: cxRefresh, view: r => cxSheet({ routine: r }) };
+window.FitIABlocks = { ensure: mbEnsure, ensurePlan: mbEnsurePlan, persist: mbPersist, persistExisting: mbPersistExisting, swapSheet: cxSwapSheet, cuesHtml: cxHowHtml, presc: cxPresc, focusedSamples: mbFocusedSamples, build: mbBuild, template: mbTemplate, count: mbCount, prompt: MB_PROMPT, promptBlocks: mbPromptBlocks, blocks: mbBlocks, day: mbDay, dayHtml: mbPlanDayHtml, planCfg: mbPlanCfg, refit: mbRefit, seconds: cxSessionSeconds, refresh: cxRefresh, view: r => cxSheet({ routine: r }) };
 window.FitIACoach = Object.assign(window.FitIACoach || {}, { swapMulti: (r,i) => cxSwap(r,'main',i,''), last: () => CX_LAST,  cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds, cxFromAI, cxFitSession, cxGuideSteps, cxOpenGuide });
 
 const _cxRoutineMinutes = routineMinutes;

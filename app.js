@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1753,6 +1753,9 @@ function exDetailSheet(name) {
 /* routine editor */
 function routineEditSheet(id) {
   const orig = id ? S.routines.find(r => r.id === id) : null;
+  if (orig && window.FitIABlocks && FitIABlocks.ensure && (orig.exercises || []).length && !orig.multi) {
+    FitIABlocks.ensure(orig); FitIABlocks.persistExisting(orig);
+  }
   const r = orig ? copyData(orig) : { id: uid(), name: '', exercises: [] };
   r.exercises.forEach(normalizePlan);
   const open = new Set();
@@ -1761,10 +1764,16 @@ function routineEditSheet(id) {
   const draw = () => {
     $('#rex', sh.el).innerHTML = r.exercises.length ? r.exercises.map((e, i) => {
       freezeUnits(e);
-      return '<div class="card tight" data-i="' + i + '"><div class="between"><b>' + esc(e.name) + '</b><div class="row"><button class="icon-btn" data-up aria-label="Subir" style="width:30px;height:30px">↑</button><button class="icon-btn" data-rm aria-label="Quitar" style="width:30px;height:30px">✕</button></div></div>' +
+      const bs = r.multi && window.FitIABlocks ? FitIABlocks.blocks(r) : [];
+      const bi = bs.findIndex(b => b.entries.some(x => x.e === e));
+      let head = '';
+      if (bi >= 0 && (i === 0 || r.exercises[i-1].mb !== e.mb)) head = '<h3 class="cx-block">' + esc((bi+1) + '. ' + bs[bi].title) + ' · ' + esc(bs[bi].sec % 60 === 0 ? (bs[bi].sec/60)+' min' : fmtDur(bs[bi].sec)) + '</h3>';
+      if (i === 0) head = bs.filter(b => b.part === 'warm').map(b => '<h3 class="cx-block">' + esc(b.title) + ' · ' + esc(fmtDur(b.sec)) + '</h3><p class="small muted">' + esc(b.entries.map(x=>x.e.name).join(' · ')) + '</p>').join('') + head;
+      const tail = i === r.exercises.length-1 ? bs.filter(b => b.part === 'cool' || b.part === 'final').map(b => '<h3 class="cx-block">' + esc(b.title) + ' · ' + esc(fmtDur(b.sec)) + '</h3><p class="small muted">' + esc(b.entries.map(x=>x.e.name).join(' · ')) + '</p>').join('') : '';
+      return head + '<div class="card tight" data-i="' + i + '"><div class="between"><b class="fi-title">' + (window.FitIAImages ? FitIAImages.html(e.name,'sm') : '') + esc(e.name) + '</b><div class="row">' + (window.FitIABlocks ? '<button type="button" class="btn sm" data-rswap aria-label="Cambiar ejercicio">↻ Cambiar</button>' : '') + '<button class="icon-btn" data-up aria-label="Subir" style="width:30px;height:30px">↑</button><button class="icon-btn" data-rm aria-label="Quitar" style="width:30px;height:30px">✕</button></div></div>' +
         typeSelect(e.type) + flexibleFields(e, e.type, { count: e.sets ?? 1, routine: true, open: open.has(e) }) +
         '<label class="lf" style="margin-top:8px"><span>Notas</span><input class="inp" data-note value="' + esc(e.notes || '') + '" placeholder="Opcional"></label>' +
-        '<div class="row" style="margin-top:8px"><label class="small muted">Grupo (superserie)</label><input class="inp" style="padding:6px;width:70px" data-group value="' + esc(e.group || '') + '" placeholder="—"></div></div>';
+        '<div class="row" style="margin-top:8px"><label class="small muted">Grupo (superserie)</label><input class="inp" style="padding:6px;width:70px" data-group value="' + esc(e.group || '') + '" placeholder="—"></div>' + (window.FitIABlocks ? FitIABlocks.cuesHtml(e.name) : '') + '</div>' + tail;
     }).join('') : '<div class="empty">Agrega ejercicios</div>';
     $$('#rex details', sh.el).forEach(d => d.ontoggle = () => { const e = r.exercises[+d.closest('[data-i]').dataset.i]; if (e) { if (d.open) open.add(e); else open.delete(e); } });
   };
@@ -1788,7 +1797,16 @@ function routineEditSheet(id) {
       e[t.dataset.unit === 'time' ? 'timeUnit' : 'distUnit'] = t.value; draw();
     } else if (t.dataset.f === 'rpe') e.rpe = t.value ? num(t.value) : '';
   };
-  root.onclick = (ev) => { const c = ev.target.closest('[data-i]'); if (!c) return; const i = +c.dataset.i; if (ev.target.closest('[data-rm]')) { r.exercises.splice(i, 1); draw(); } if (ev.target.closest('[data-up]') && i > 0) { [r.exercises[i - 1], r.exercises[i]] = [r.exercises[i], r.exercises[i - 1]]; draw(); } };
+  root.onclick = (ev) => { const c = ev.target.closest('[data-i]'); if (!c) return; const i = +c.dataset.i;
+    if (ev.target.closest('[data-rswap]') && window.FitIABlocks) {
+      r.name = $('#rname', sh.el).value.trim() || r.name || 'Mi rutina';
+      FitIABlocks.swapSheet(r, 'main', i, () => { if (orig) Object.assign(orig, copyData(r)); draw(); });
+      return;
+    } if (ev.target.closest('[data-rm]')) { r.exercises.splice(i, 1); draw(); } if (ev.target.closest('[data-up]') && i > 0) {
+      const x=r.exercises[i],y=r.exercises[i-1];
+      if(r.multi)for(const k of ['mb','mbName','mbType']){const v=x[k];x[k]=y[k];y[k]=v;}
+      [r.exercises[i-1],r.exercises[i]]=[y,x];draw();
+    } };
   $('#raddex', sh.el).onclick = () => pickExercise(name => { r.exercises.push(newExercise(name)); draw(); });
   $('#rsave', sh.el).onclick = () => {
     r.name = $('#rname', sh.el).value.trim() || 'Mi rutina';
@@ -2530,6 +2548,7 @@ function planHtml() {
   return h;
 }
 function planResultHtml(plan) {
+  if (window.FitIABlocks && FitIABlocks.ensurePlan) FitIABlocks.ensurePlan(plan);
   if (window.FitIABlocks && plan.dias.some(d => d.rutina)) {
     return '<div class="section-title"><h2>'+esc(plan.titulo||'Tu plan')+'</h2></div>'+(plan.nota?'<div class="note" style="margin-bottom:10px">'+esc(plan.nota)+'</div>':'')+
       plan.dias.map(d=>d.rutina?FitIABlocks.dayHtml(d):'').join('')+
@@ -2730,6 +2749,7 @@ async function previousGenPlanAI() {
 }
 function savePlan() {
   const p = S.lastPlan; if (!p) return;
+  if (window.FitIABlocks && FitIABlocks.ensurePlan) FitIABlocks.ensurePlan(p);
   p.dias.forEach(d => {
     if(d.rutina) {
       const r=copyData(d.rutina);
@@ -2961,7 +2981,7 @@ function openProfile() {
 }
 function openSettings() {
   const st = S.settings, rm = st.reminders;
-  const sh = openSheet('Ajustes', '<div class="between"><div><b>Tema</b></div><div class="seg" id="themeSeg" style="width:180px"><button data-v="dark" class="' + (st.theme !== 'light' ? 'on' : '') + '">🌙 Oscuro</button><button data-v="light" class="' + (st.theme === 'light' ? 'on' : '') + '">☀️ Claro</button></div></div>' +
+  const sh = openSheet('Ajustes', '<div class="card tight" id="fitiaVersionBox" style="margin-bottom:14px"><div class="between"><b>FitIA</b><span id="fitiaVersion">Versión ' + esc(APP_VERSION) + '</span></div><button type="button" class="btn block" id="fitiaUpdate" style="margin-top:10px">↻ Buscar actualización</button><p class="small muted" style="margin:6px 0 0">Actualizar no borra tus rutinas ni tus datos.</p></div><div class="between"><div><b>Tema</b></div><div class="seg" id="themeSeg" style="width:180px"><button data-v="dark" class="' + (st.theme !== 'light' ? 'on' : '') + '">🌙 Oscuro</button><button data-v="light" class="' + (st.theme === 'light' ? 'on' : '') + '">☀️ Claro</button></div></div>' +
     '<div class="between" style="margin-top:12px"><b>🔊 Sonidos del timer</b><button class="switch ' + (st.sound ? 'on' : '') + '" id="swSound"></button></div>' +
     '<div class="between" style="margin-top:12px"><b>🗣️ Voz (combos y avisos)</b><button class="switch ' + (st.voice ? 'on' : '') + '" id="swVoice"></button></div>' +
     '<div class="between" style="margin:6px 0 8px"><span class="small muted">Volumen coach de voz</span><div class="row" style="gap:6px"><input id="voiceVol" type="range" min="0.1" max="1" step="0.1" value="' + (typeof S.settings.voiceVolume === 'number' ? S.settings.voiceVolume : 0.9) + '" style="width:110px"><button class="btn sm ghost" id="voiceTest">🔊 Probar</button></div></div>' +
@@ -3013,7 +3033,9 @@ function openSettings() {
   $('#remAgua', sh.el).onchange = (e) => { rm.aguaCada = num(e.target.value, 2); save(); };
   $('#remTrain', sh.el).onchange = (e) => { rm.entrenar = e.target.value; save(); };
   $('#delAll', sh.el).onclick = async () => { if (await confirmBox('¿Borrar todos tus datos de FitIA? Esto no se puede deshacer. Exporta antes si quieres guardarlos.', 'Borrar todo')) { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_APIKEY); localStorage.removeItem(LS_GEMINI_KEY); try { const cc = cloudCfg(); cloudSaveCfg({ on: false, photos: cc.photos === true }); } catch (e) { } localStorage.removeItem(LS_FDC); clearTimeout(mirrorTimer); mirrorTimer = null; await flushMirror().catch(() => {}); try { await LOCAL_MIRROR.run('readwrite', null); } catch (e) { } try { await IDB.clear(); } catch (e) { } S = DEFAULTS(); await LOCAL_MIRROR.run('readwrite', null).catch(() => {}); closeAllSheets(); render(); toast('Datos borrados'); } };
+  $('#fitiaUpdate', sh.el).onclick = (ev) => fitiaForceUpdate(ev.currentTarget);
 }
+
 function downloadBlob(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
@@ -3715,28 +3737,29 @@ function quickRoutineSheet() {
     return true;
   };
   const result=()=>{
+    if(window.FitIABlocks&&FitIABlocks.ensure)FitIABlocks.ensure(r);
     const total=qrTotal(r);
     body.innerHTML='<div class="qr-summary"><span class="tag">'+esc(r.source==='ai'?'✨ Creada con IA':'⚙️ Generada sin conexión')+'</span><b id="qrTotal">~'+total+' min</b><span class="small muted">Objetivo: '+r.targetMin+' min</span></div>'+
       (r.fallback?'<p class="small muted">'+esc(r.fallback)+'</p>':'')+
       '<label class="f">Nombre</label><input class="inp" id="qrName" value="'+esc(r.name)+'">'+
-      '<div class="card tight" style="margin-top:12px"><label class="lf"><span>🔥 Calentamiento · '+r.warmupMin+' min</span><textarea class="inp log-note" id="qrWarm" rows="2">'+esc(r.warmup)+'</textarea></label></div>'+
+      '<div class="card tight" style="margin-top:12px"><label class="lf"><span>🔥 Calentamiento · '+(r.multi?fmtDur(FitIABlocks.blocks(r).filter(b=>b.part==='warm').reduce((s,b)=>s+b.sec,0)):r.warmupMin+' min')+'</span><textarea class="inp log-note" id="qrWarm" rows="2">'+esc(r.warmup)+'</textarea></label></div>'+
       '<p class="small muted" style="margin:12px 0 8px">Puedes cambiar cualquier dato antes de empezar.</p>'+
       r.exercises.map((e,i)=>{
         const timed=e.type==='time'||e.type==='rounds';
         let blockHead='';
         if(r.multi&&(i===0||r.exercises[i-1].mb!==e.mb)) {
           const bs=FitIABlocks.blocks(r),bi=bs.findIndex(b=>b.entries.some(x=>x.e===e));
-          if(bi>=0)blockHead='<h3 class="cx-block" data-mb="'+bi+'">'+esc((bi+1)+'. '+bs[bi].title)+' · '+esc(fmtDur(bs[bi].sec))+'</h3>';
+          if(bi>=0)blockHead='<h3 class="cx-block" data-mb="'+bi+'">'+esc((bi+1)+'. '+bs[bi].title)+' · '+(bs[bi].sec%60===0?(bs[bi].sec/60)+' min':fmtDur(bs[bi].sec))+'</h3>';
         }
         return blockHead+'<div class="card tight qr-ex" data-q="'+i+'"><div class="between"><b class="fi-title">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+(i+1)+'. '+esc(e.name)+'</b><div class="row" style="gap:4px">'+
           '<button class="icon-btn" data-qact="up" aria-label="Subir" '+(i===0?'disabled':'')+'>↑</button><button class="icon-btn" data-qact="down" aria-label="Bajar" '+(i===r.exercises.length-1?'disabled':'')+'>↓</button><button class="icon-btn" data-qact="swap" aria-label="Cambiar ejercicio">↻</button><button class="icon-btn" data-qact="remove" aria-label="Quitar">✕</button></div></div>'+
           '<div class="log-grid">'+lf(e.type==='rounds'?'Rounds':'Series','sets',e.sets,'number','min="1" max="100" step="1"')+
           (timed?lf(e.type==='rounds'?'Segundos por round':'Segundos por serie','time',e.time,'number','min="1"'):e.type==='distance'?lf('Distancia (m)','dist',e.dist,'number'):lf('Repeticiones','reps',e.reps,'text'))+
           lf('Descanso (s)','rest',e.rest,'number')+lf('Peso (kg)','kg',e.kg||'','number','placeholder="0"')+'</div>'+
-          '<label class="lf" style="margin-top:8px"><span>Notas'+(e.rpe?' · RPE '+esc(e.rpe):'')+'</span><input class="inp" data-qnote value="'+esc(e.notes||'')+'"></label></div>';
+          '<label class="lf" style="margin-top:8px"><span>Notas'+(e.rpe?' · RPE '+esc(e.rpe):'')+'</span><input class="inp" data-qnote value="'+esc(e.notes||'')+'"></label>'+(window.FitIABlocks&&FitIABlocks.cuesHtml?'<div class="small muted">'+(e.repHint?esc(e.repHint):'')+'</div>'+FitIABlocks.cuesHtml(e.name):'')+'</div>';
       }).join('')+
       '<button class="btn block" id="qrAdd" style="margin-bottom:12px">＋ Agregar ejercicio</button>'+
-      '<div class="card tight"><label class="lf"><span>🧘 Vuelta a la calma · '+r.cooldownMin+' min</span><textarea class="inp log-note" id="qrCool" rows="2">'+esc(r.cooldown)+'</textarea></label></div>'+
+      '<div class="card tight"><label class="lf"><span>🧘 Enfriamiento · '+(r.multi?fmtDur(FitIABlocks.blocks(r).filter(b=>b.part==='cool').reduce((s,b)=>s+b.sec,0)):r.cooldownMin+' min')+'</span><textarea class="inp log-note" id="qrCool" rows="2">'+esc(r.cooldown)+'</textarea></label></div>'+
       '<p class="note" style="margin-top:12px">'+(qrSafe()?'Entrena con técnica, toma agua y descansa. Si usas pesas, hazlo con supervisión de un adulto o entrenador. ':'')+'Si algo te duele, detente.</p>'+
       '<div class="row wrap-row"><button class="btn block" id="qrAgain">↻ Generar otra</button><button class="btn block" id="qrBack">Cambiar opciones</button></div>';
     footer.innerHTML='<button class="btn block" id="qrSave">'+(saved?'✓ Actualizar':'💾 Guardar')+'</button><button class="btn primary block" id="qrStart">▶ Entrenar ahora</button>';
@@ -3754,10 +3777,22 @@ function quickRoutineSheet() {
     body.onclick=ev=>{
       const b=ev.target.closest('[data-qact]');if(!b)return;
       syncText();const i=+b.closest('[data-q]').dataset.q,a=b.dataset.qact;
-      if(a==='up'&&i>0)[r.exercises[i-1],r.exercises[i]]=[r.exercises[i],r.exercises[i-1]];
-      if(a==='down'&&i<r.exercises.length-1)[r.exercises[i+1],r.exercises[i]]=[r.exercises[i],r.exercises[i+1]];
+      const move=(j)=>{
+        const x=r.exercises[i],y=r.exercises[j];
+        if(r.multi){
+          for(const k of ['mb','mbName','mbType']){const v=x[k];x[k]=y[k];y[k]=v;}
+        }
+        [r.exercises[i],r.exercises[j]]=[y,x];
+      };
+      if(a==='up'&&i>0)move(i-1);
+      if(a==='down'&&i<r.exercises.length-1)move(i+1);
       if(a==='remove')r.exercises.splice(i,1);
       if(r.multi&&a==='remove')FitIABlocks.refit(r,{...r.cfg,minutes:r.targetMin});
+      if(a==='swap'&&window.FitIABlocks&&FitIABlocks.swapSheet){
+        if(!r.cfg)r.cfg={...cfg,xlStrict:true};
+        FitIABlocks.swapSheet(r,'main',i,()=>{if(S.routines.some(x=>x.id===r.id))saved=true;const scroll=body.scrollTop;result();body.scrollTop=scroll;});
+        return;
+      }
       if(a==='swap'){
         const old=r.exercises[i],f=old.focus||cfg.focus[0];
         const e=qrPick(f,cfg,new Set(r.exercises.map(x=>x.name)));
@@ -4035,8 +4070,121 @@ const _render = render;
 render = function () { _render(); if (TAB === 'progreso' && P_TAB === 'fotos') renderPhotos(); if (TAB === 'ia' && IA_TAB === 'coach') { const c = $('#chat'); if (c) c.scrollIntoView({ block: 'end' }); } };
 
 initPersistence();
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e)); });
+let fitiaReloading = false;
+function fitiaReloadOnce(version, force = false) {
+  if (fitiaReloading) return;
+  if (!force && version && version === APP_VERSION) return;
+  const key = 'fitia_reload_' + (version || 'new');
+  if (!force) {
+    try {
+      const last = Number(sessionStorage.getItem(key) || 0);
+      if (last && Date.now() - last < 60000) return;
+    } catch (_) {}
+  }
+  fitiaReloading = true;
+  const reload = () => {
+    try { sessionStorage.setItem(key, String(Date.now())); } catch (_) {}
+    save();
+    location.reload();
+  };
+  // No interrumpir un entrenamiento en curso por una actualización automática.
+  if (!force && typeof TRAIN !== 'undefined' && TRAIN) {
+    const timer = setInterval(() => { if (!TRAIN) { clearInterval(timer); reload(); } }, 2000);
+    return;
+  }
+  reload();
 }
+
+let fitiaChecking = null;
+async function fitiaCheckUpdate() {
+  if (!('serviceWorker' in navigator)) return null;
+  if (fitiaChecking) return fitiaChecking;
+  fitiaChecking = (async () => {
+    const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    await reg.update();
+    if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    return reg;
+  })();
+  try { return await fitiaChecking; } finally { fitiaChecking = null; }
+}
+
+async function fitiaForceUpdate(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Buscando actualización…'; }
+  try {
+    const res = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error('network');
+    const data = await res.json();
+    save();
+    fitiaReloading = true;
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+      await reg.update();
+      const w = reg.installing || reg.waiting;
+      if (w) {
+        if (w.state === 'installed') w.postMessage({ type: 'SKIP_WAITING' });
+        await new Promise(resolve => {
+          const t = setTimeout(resolve, 8000);
+          w.addEventListener('statechange', () => {
+            if (w.state === 'installed') w.postMessage({ type: 'SKIP_WAITING' });
+            if (w.state === 'activated' || w.state === 'redundant') { clearTimeout(t); resolve(); }
+          });
+        });
+      }
+    }
+    if ('caches' in window) {
+      const ks = await caches.keys();
+      await Promise.all(ks.map(k => caches.delete(k)));
+    }
+    const c = await caches.open('fitia-v' + data.version);
+    const files = ['./index.html', ...[...document.querySelectorAll('script[src]')].map(x => x.getAttribute('src')), './styles.css', './version.json'];
+    await Promise.all(files.map(async f => {
+      try {
+        const r = await fetch(f, { cache: 'reload' });
+        if (r.ok) await c.put(new URL(f, location.href).href, r);
+      } catch (_) {}
+    }));
+    location.reload();
+  } catch (e) {
+    fitiaReloading = false;
+    if (btn) { btn.disabled = false; btn.textContent = '↻ Buscar actualización'; }
+    toast('No se pudo buscar la actualización. Revisa tu conexión e inténtalo de nuevo.');
+  }
+}
+
+if ('serviceWorker' in navigator) {
+  let fitiaHadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('message', ev => {
+    if (ev.data && ev.data.type === 'FITIA_UPDATED') fitiaReloadOnce(ev.data.version);
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!fitiaHadController) { fitiaHadController = true; return; }
+    if (fitiaReloading) return;
+    fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d && d.version !== APP_VERSION) fitiaReloadOnce(d.version); })
+      .catch(() => {});
+  });
+  window.addEventListener('load', () => {
+    fitiaCheckUpdate().catch(e => console.warn('SW', e));
+  });
+  const checkAgain = () => {
+    if (document.visibilityState !== 'visible' || navigator.onLine === false) return;
+    fitiaCheckUpdate().then(async () => {
+      const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        if (d.version && d.version !== APP_VERSION) {
+          // El service worker nuevo avisará al activarse.
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg && reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }
+    }).catch(() => {});
+  };
+  document.addEventListener('visibilitychange', checkAgain);
+  window.addEventListener('pageshow', ev => { if (ev.persisted) checkAgain(); });
+  window.addEventListener('online', checkAgain);
+}
+
 let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; });

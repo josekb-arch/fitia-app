@@ -10,6 +10,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FitIA">
+<script>
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) {
+  if (e.data && e.data.type === 'FITIA_PING' && e.ports && e.ports[0]) e.ports[0].postMessage({ ok: true });
+});
+</script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">

@@ -409,3 +409,13 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 .bp-group>.chips{margin-top:9px;flex-wrap:wrap}
 .bp-selected{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:9px 0 2px}
 .bp-selected>.chip{flex:none;padding:4px 9px;font-size:12px}
+
+/* Selector de cambio de ejercicio por encima del modo guiado */
+#sheetRoot .swap-sheet-bg{z-index:72}
+#sheetRoot .sheet.swap-sheet{z-index:73}
+.swap-sheet .opt{display:flex;align-items:center;gap:12px;text-align:left}
+.swap-sheet .opt .fi-img{flex:0 0 auto}
+[data-plan-day] .item>.btn{flex:0 0 auto;white-space:nowrap}
+[data-plan-day] .item>.grow{min-width:0}
+body #sheetRoot .sheet-bg.swap-sheet-bg{z-index:72}
+body #sheetRoot .sheet.swap-sheet{z-index:73}
