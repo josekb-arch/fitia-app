@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.14';
+const APP_VERSION = '2.0.15';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -3236,7 +3236,7 @@ document.addEventListener('click', async (ev) => {
     case 'open-calendar': openCalendar(); break;
     case 'water-add': { const d = dkey(); S.water[d] = Math.max(0, (S.water[d] || 0) + num(ds.ml)); save(); checkBadges(); render(); break; }
     case 'water-cup': { const d = dkey(); const i = +ds.i; const cur = Math.floor((S.water[d] || 0) / 250); S.water[d] = (cur === i ? i - 1 : i) * 250; save(); checkBadges(); render(); break; }
-    case 'log-sleep': simpleLog('😴 Sueño', 'Horas dormidas anoche', S.sleep[dkey()] || '', v => { S.sleep[dkey()] = num(v); save(); checkBadges(); }); break;
+    case 'log-sleep': if (window.FitIASleep) { FitIASleep.open(); break; } simpleLog('😴 Sueño', 'Horas dormidas anoche', S.sleep[dkey()] || '', v => { S.sleep[dkey()] = num(v); save(); checkBadges(); }); break;
     case 'log-steps': simpleLog('👟 Pasos', 'Pasos de hoy', S.steps[dkey()] || '', v => { S.steps[dkey()] = num(v); save(); }); break;
     case 'log-weight': simpleLog('⚖️ Peso', 'Peso de hoy (kg)', S.weights.find(w => w.d === dkey())?.kg || S.profile.weight || '', v => { const kg = num(v); if (!kg) return; S.weights = S.weights.filter(w => w.d !== dkey()); S.weights.push({ d: dkey(), kg }); S.profile.weight = kg; save(); checkBadges(); }); break;
     case 'del-weight': S.weights = S.weights.filter(w => w.d !== ds.d); save(); render(); break;
