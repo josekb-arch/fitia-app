@@ -3386,7 +3386,7 @@ function cxOpenGuide() {
       '<div class="small muted" style="margin:8px 0 18px">' + esc(t.name) + ' · quedan ' + fmtT(remaining) + '</div>' +
       '<div class="bar"><i style="width:' + Math.round((g.steps.length ? g.idx / g.steps.length : 1) * 100) + '%;background:var(--acc)"></i></div>' +
       (st ? '<div class="card" style="text-align:center;margin-top:18px"><div class="small muted">' + esc(st.phase) + (st.group ? ' · ' + esc(st.group) : '') + '</div>' +
-        '<div class="phase" style="margin-top:16px">' + esc(st.kind) + '</div>' + (window.FitIAImages && st.name ? FitIAImages.html(st.name, 'guide') : '') + '<h2>' + esc(st.name) + '</h2>' +
+        '<div class="phase" style="margin-top:16px">' + esc(st.kind) + '</div>' + (window.FitIAImages && st.name ? (window.FitIAVideos ? FitIAVideos.html(st.name, 'guide') : FitIAImages.html(st.name, 'guide')) : '') + '<h2>' + esc(st.name) + '</h2>' +
         (st.detail ? '<div class="small">' + esc(st.detail) + '</div>' : '') +
         '<div class="bigtime" id="cgTime" style="margin:22px 0">' + fmtT(Math.ceil(g.leftMs / 1000)) + '</div>' +
         (st.ex && st.ex.repHint && st.kind !== 'TRANSICIÓN' && st.kind !== 'DESCANSO' ? '<p class="small">' + esc(st.ex.repHint) + '</p>' : '') +
@@ -3519,7 +3519,7 @@ drawTrain = function () {
     const planned = lookup && lookup.get(e.srcKey);
     const template = document.createDocumentFragment();
     const holder = document.createElement('div');
-    holder.innerHTML = (window.FitIAImages ? FitIAImages.html(e.name, 'guide') : '') +
+    holder.innerHTML = (window.FitIAImages ? (window.FitIAVideos ? FitIAVideos.html(e.name, 'guide') : FitIAImages.html(e.name, 'guide')) : '') +
       (planned ? '<div class="cx-presc" style="margin:8px 0">' + cxPresc(planned) + '</div>' : '') +
       '<button type="button" class="btn block" id="trSwap" style="margin:8px 0">↻ Cambiar ejercicio</button>';
     while (holder.firstChild) template.appendChild(holder.firstChild);

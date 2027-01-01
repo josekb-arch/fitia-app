@@ -115,6 +115,7 @@ function open(){
  function shell(){
    sh.el.querySelector('header h2').textContent='🥑 Recetas fit ('+index.length.toLocaleString('es-MX')+')';
    root.innerHTML=
+    '<button type="button" class="btn primary block" id="rxFridge" style="margin-bottom:12px">🧊 Escáner de refri</button>'+
     '<input class="inp" id="rxQ" type="search" placeholder="Buscar receta, ingrediente o nombre en inglés" aria-label="Buscar recetas" value="'+esc(state.q)+'">'+
     '<div class="rx-actions" style="margin:10px 0"><button class="chip '+(state.fit?'on':'')+'" id="rxFit" aria-pressed="'+state.fit+'">🎯 Cabe en lo que me queda hoy</button><button class="chip '+(state.fav?'on':'')+'" id="rxFav" aria-pressed="'+state.fav+'">♥ Favoritos</button></div>'+
     '<div id="rxRemaining"></div>'+
@@ -211,6 +212,7 @@ function open(){
    else if(b.matches('[data-rx-tag]')){const t=b.dataset.rxTag;state.tags=state.tags.includes(t)?state.tags.filter(x=>x!==t):state.tags.concat(t);b.classList.toggle('on',state.tags.includes(t));b.setAttribute('aria-pressed',String(state.tags.includes(t)));state.limit=24;results();}
    else if(b.matches('[data-rx-remove]')){state.have.splice(Number(b.dataset.rxRemove),1);state.limit=24;havelist();results();}
    else if(b.id==='rxHaveAdd')addHave();
+   else if(b.id==='rxFridge'){if(window.FitIAFridge)FitIAFridge.open();}
    else if(b.id==='rxFit'){state.fit=!state.fit;state.limit=24;results();}
    else if(b.id==='rxFav'){state.fav=!state.fav;state.limit=24;results();}
    else if(b.id==='rxMore'){state.limit+=24;results();}
@@ -331,5 +333,6 @@ window.FitIARecipes={open,load,detail,plannerRecipes(){
 },servings(day,slot){return num(S.mealPlannerServings&&S.mealPlannerServings[day]&&S.mealPlannerServings[day][slot],1)||1;},
 clearServings(day,slot){if(day&&slot){if(S.mealPlannerServings&&S.mealPlannerServings[day])delete S.mealPlannerServings[day][slot];}else S.mealPlannerServings={};ensureState();cleanupSnapshots();},
 log};
+window.FitIARecipes.fridgeData=()=>({manifest,index,remaining,fits,visual,openDetail,defaultSlot,apply(items){Object.assign(state,{q:'',cat:'',tags:[],maxK:'',minP:'',time:'',have:items.slice(),haveMode:'any',fav:false,fit:false,limit:24});open();}});
 window.openFitRecipes=open;
 })();

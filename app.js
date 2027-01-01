@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.3';
+const APP_VERSION = '2.0.4';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -3011,7 +3011,7 @@ function openSettings() {
     '<p class="small muted">Los recordatorios se muestran mientras FitIA está abierta (o instalada y en segundo plano, según el teléfono). En iPhone requieren instalar la app en la pantalla de inicio y iOS 16.4 o superior.</p>' +
     '<hr class="sep"><h3>📲 Instalar FitIA</h3><p class="small muted">iPhone: abre en Safari → Compartir → "Agregar a inicio". Android: Chrome → menú ⋮ → "Instalar app" o "Agregar a pantalla principal". Después funciona sin internet.</p>' +
     '<hr class="sep"><h3 style="margin-bottom:8px">💾 Datos y respaldos</h3>' + backupSettingsHtml() + cloudSettingsHtml() + '<button class="btn danger block" id="delAll" style="margin-top:10px">🗑️ Borrar datos</button>' +
-    'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted">Base de alimentos: <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">USDA FoodData Central</a> (dominio público) y productos de <a href="https://mx.openfoodfacts.org/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Food Facts</a> y sus colaboradores, bajo la licencia <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Database License (ODbL 1.0)</a>. La base derivada de productos de Open Food Facts se comparte bajo la misma licencia. Las calorías de actividades se estiman con valores MET.</p><div id="restaurantCredits"></div>');
+    'FitIA v' + APP_VERSION + ' · Tus datos se guardan solo en tu dispositivo.</p><p class="small muted"><button type="button" class="link" data-fv-credits>Créditos de videos</button> · Base de alimentos: <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">USDA FoodData Central</a> (dominio público) y productos de <a href="https://mx.openfoodfacts.org/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Food Facts</a> y sus colaboradores, bajo la licencia <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Open Database License (ODbL 1.0)</a>. La base derivada de productos de Open Food Facts se comparte bajo la misma licencia. Las calorías de actividades se estiman con valores MET.</p><div id="restaurantCredits"></div>');
   limBindSettings(sh);
   loadFoodDB().then(() => { const box = $('#restaurantCredits', sh.el); if (box) box.innerHTML = restaurantCredits(); });
   $('#remAgua', sh.el).value = String(rm.aguaCada || 2);
