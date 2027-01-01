@@ -1473,10 +1473,10 @@ function mbDetailedTemplate(cfg){
   const P=window.FitIAParts,m=cfg.minutes;
   const selected=[...new Set(cfg.focus)];
   let n=mbCount(m);
-  const walks=selected.includes('caminar')||cfg.goal==='caminar';
+  const walks=!cfg.wkNoWalk&&(selected.includes('caminar')||cfg.goal==='caminar');
   if(selected.length+2>n)n=Math.min(Math.max(n,Math.min(selected.length+2,Math.floor(m/2))),20);
   const midCount=Math.max(1,n-2);
-  const extraWalk=!walks&&m>=25&&midCount>selected.length;
+  const extraWalk=!cfg.wkNoWalk&&!walks&&m>=25&&midCount>selected.length;
   let walkSlots=walks?Math.max(1,Math.min(cfg.goal==='caminar'?Math.ceil(midCount/2):1,midCount-1)):0;
   const other=selected.filter(f=>f!=='caminar');
   if(!other.length)walkSlots=midCount;
@@ -1537,7 +1537,7 @@ function mbFocusedSamples(input,limit=8){
 }
 
 function mbTemplate(input) {
-  if(window.FitIAParts&&FitIAParts.active(input))return mbDetailedTemplate(cxNormCfg(input));
+  if(window.FitIAParts&&(FitIAParts.active(input)||(input&&input.wkWeekly)))return mbDetailedTemplate(cxNormCfg(input));
   const cfg = cxNormCfg(input), f = cfg.focus, kind = cxKind(cfg), m = cfg.minutes;
   const eq = window.FitIALib ? FitIALib.expandEquip(cfg.equip) : cfg.equip;
   const hasBox = f.includes('box') || eq.some(k => ['costal','guantes','manoplas'].includes(k));
@@ -2324,6 +2324,11 @@ function mbChoices(r, block, i) {
     out = fallback.filter(e => e && !names.has(e.n) && e.n !== old.name && (!lib.m || e.m === lib.m)).slice(0,12);
     if (!out.length) out = fallback.filter(e => e && !names.has(e.n) && e.n !== old.name).slice(0,12);
   }
+  if(cfg.wkWeekly){
+    const forbidden=wkRoutineNeighborMuscles(r);
+    const filtered=out.filter(e=>wkAllowed(e,cfg)&&!wkLibGroups(e,old,block).some(g=>forbidden.has(g)));
+    if(filtered.length)out=filtered;
+  }
   return out;
 }
 function mbReplace(r, block, i, name) {
@@ -2375,6 +2380,16 @@ function mbPersist(r, opts = {}) {
       }
     });
   }
+  for(const plan of [S.coachPlan,S.weeklyDraft]){
+    if(!plan||!plan.weekly)continue;
+    const list=(plan===S.weeklyDraft?(plan.days||[]):[]).map(d=>({owner:d,key:'routine'})).concat((plan.rest||[]).map(d=>({owner:d,key:'recoveryRoutine'})));
+    list.forEach(({owner,key})=>{
+      if(owner[key]&&owner[key].id===r.id){
+        if(owner[key]!==r)Object.assign(owner[key],copyData(clean));
+        found=true;
+      }
+    });
+  }
   if(S.lastPlan && Array.isArray(S.lastPlan.dias)){
     S.lastPlan.dias.forEach(d=>{
       if(d.rutina && d.rutina.id===r.id){
@@ -2393,7 +2408,9 @@ function mbPersist(r, opts = {}) {
 function mbPersistExisting(r) {
   const exists=mbSavedMatch(r)>=0 ||
     !!(S.coachPlan && (S.coachPlan.days||[]).some(d=>d.routine && d.routine.id===r.id)) ||
-    !!(S.lastPlan && (S.lastPlan.dias||[]).some(d=>d.rutina && d.rutina.id===r.id));
+    !!(S.lastPlan && (S.lastPlan.dias||[]).some(d=>d.rutina && d.rutina.id===r.id)) ||
+    !!(S.weeklyDraft && (S.weeklyDraft.days||[]).some(d=>d.routine && d.routine.id===r.id)) ||
+    [S.coachPlan,S.weeklyDraft].some(p=>p&&(p.rest||[]).some(d=>d.recoveryRoutine&&d.recoveryRoutine.id===r.id));
   if(exists)mbPersist(r,{onlyExisting:true});
 }
 
@@ -2805,6 +2822,12 @@ function cxPlanNext() {
   return p.days.find(x => x.date > d) || null;
 }
 function cxDayDone(day) {
+  if(day.weekly && day.routine){
+    const matches=(S.workouts||[]).filter(w=>w.routineId===day.routine.id).length;
+    if(day.done===true)return true;
+    if(day.done===false)return matches>(day.ignoredWorkouts||0);
+    return matches>0;
+  }
   return (S.workouts || []).some(w => w.d === day.date && (w.routineId === day.routine.id || w.name === day.routine.name));
 }
 
@@ -2831,7 +2854,7 @@ function cxConfigHtml(cfg) {
   const online = getKey() && isOnline();
   const std = [15, 30, 45, 60, 90];
   const custom = !std.includes(cfg.minutes);
-  let h = '<div class="seg" style="margin-bottom:12px"><button type="button" data-mode="sesion" class="' + (cfg.mode === 'sesion' ? 'on' : '') + '">Una sesión</button><button type="button" data-mode="plan" class="' + (cfg.mode === 'plan' ? 'on' : '') + '">Plan de semanas</button></div>';
+  let h = wkModeHtml(cfg.mode);
   if (cfg.mode === 'plan') h += '<div class="seg" style="margin-bottom:8px"><button type="button" data-weeks="4" class="' + (cfg.weeks === 4 ? 'on' : '') + '">Plan de 4 semanas</button><button type="button" data-weeks="8" class="' + (cfg.weeks === 8 ? 'on' : '') + '">Plan de 8 semanas</button></div>';
   h += '<h3>1. ¿Cuánto tiempo tienes' + (cfg.mode === 'plan' ? ' por sesión' : '') + '?</h3>' + cxChips(std.map(n => [n, n + ' min']).concat([['custom', 'Otro']]), 'time', k => k === 'custom' ? custom : (!custom && cfg.minutes === +k)) +
     (custom ? '<label class="f">Minutos (5 a 120)</label><input class="inp" type="number" id="cxCustom" min="5" max="120" step="1" inputmode="numeric" value="' + cfg.minutes + '">' : '');
@@ -2997,7 +3020,14 @@ function cxSheet(opts = {}) {
   const sh = openSheet('✨ Rutina con IA', '<div id="cxBody"></div>', { footer: '<div id="cxFooter" style="width:100%;display:flex;gap:8px"></div>', onClose: () => { closed = true; } });
   const body = $('#cxBody', sh.el), footer = $('#cxFooter', sh.el);
   const syncCustom = () => { const c = $('#cxCustom', body); if (c) cfg.minutes = c.value === '' ? '' : num(c.value); };
+  const weekly = (plan) => wkController({
+    body, footer, plan,
+    closed: () => closed,
+    setWeekly: () => { cfg.mode = 'semanal'; },
+    back: (mode) => { cfg.mode = mode; config(); }
+  });
   const config = () => {
+    if (cfg.mode === 'semanal') { weekly(null); return; }
     body.innerHTML = cxConfigHtml(cfg);
     footer.innerHTML = '<button class="btn primary block" id="cxGo">' + (cfg.mode === 'plan' ? '📅 Crear plan de ' + cfg.weeks + ' semanas' : '✨ Crear mi rutina') + '</button>';
     $$('[data-mode]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.mode = b.dataset.mode; config(); });
@@ -3124,7 +3154,9 @@ sh.close(); go('hoy'); toast('Plan guardado: revisa tu entreno de hoy');
     };
     body.scrollTop = 0;
   };
-  if (opts.viewPlan && cxActivePlan()) { plan = cxActivePlan(); planView(); }
+  if ((opts.viewPlan && cxActivePlan() && cxActivePlan().weekly) || opts.weeklyPlan) {
+    weekly(opts.weeklyPlan || cxActivePlan());
+  } else if (opts.viewPlan && cxActivePlan()) { plan = cxActivePlan(); planView(); }
   else if (opts.routine) { if (!opts.routine.multi) { mbEnsure(opts.routine); mbPersistExisting(opts.routine); } r = copyData(opts.routine); saved = !!S.routines.find(x => x.id === r.id); CX_LAST = r; result(); }
   else config();
   return sh;
@@ -3142,6 +3174,7 @@ function cxSwapSheet(r, block, i, done) {
 /* ver un día del plan */
 function cxPlanDaySheet(plan, idx, active) {
   const d = plan.days[idx]; if (!d) return;
+  if(plan.weekly)return wkOpenPlan(plan,d.date);
   const r = d.routine;
   if (!r.multi) { mbEnsure(r); mbPersistExisting(r); }
   const sh = openSheet(esc(CX_WD_FULL[d.weekday]) + ' ' + fmtShort(d.date), cxSessionHtml(r, { editable: true }), { footer: '<button class="btn block" id="cxdSave">💾 Guardar en Mis rutinas</button><button class="btn primary block" id="cxdStart">▶ Entrenar ahora</button>' });
@@ -3204,7 +3237,8 @@ function cxPlanCardHtml(context) {
   return h;
 }
 function cxPlanViewSheet() {
-  const p = cxActivePlan(); if (!p) return cxSheet({ mode: 'plan' });
+  const p = cxActivePlan();
+  if(p&&p.weekly)return wkOpenPlan(p); if (!p) return cxSheet({ mode: 'plan' });
   let week = (cxPlanToday() || cxPlanNext() || p.days[p.days.length - 1]).week;
   const sh = openSheet('📅 ' + esc(p.title), '<div id="cxpv"></div>');
   const draw = () => {
@@ -3550,9 +3584,14 @@ document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act^="cx-"]'); if (!el) return;
   const a = el.dataset.act, p = cxActivePlan();
   if (a === 'cx-plan-new') cxSheet({ mode: 'plan' });
+  if (a === 'cx-weekly-new') cxSheet({ mode: 'semanal' });
   if (a === 'cx-plan-view') cxPlanViewSheet();
   if (a === 'cx-plan-day' && p) cxPlanDaySheet(p, +el.dataset.i, true);
-  if (a === 'cx-plan-start' && p) cxStartSession(p.days[+el.dataset.i].routine);
+  if (a === 'cx-plan-start' && p) {
+    const pr=p.days[+el.dataset.i].routine;
+    if(p.weekly)cxStartSession(pr).then(ok=>{if(ok)cxOpenGuide();});
+    else cxStartSession(pr);
+  }
   if (a === 'cx-view') cxSavedSheet(el.dataset.id);
   if (a === 'cx-plan-menu' && p) {
     const sh = openSheet('📅 Plan', '<button class="opt" data-a="view"><span class="e">📋</span>Ver plan completo</button><button class="opt" data-a="new"><span class="e">✨</span>Crear otro plan</button><button class="opt" data-a="del"><span class="e">🗑️</span>Quitar plan del calendario</button>');
@@ -3589,7 +3628,703 @@ const _activeCoachPlan=cxActivePlan;
 cxActivePlan=function(){return mbMigrateCoachPlan(_activeCoachPlan());};
 
 Object.assign(window, { cxExSec, cxTrainWork, cxTrainRest, cxStartPause });
-window.FitIABlocks = { ensure: mbEnsure, ensurePlan: mbEnsurePlan, persist: mbPersist, persistExisting: mbPersistExisting, swapSheet: cxSwapSheet, cuesHtml: cxHowHtml, presc: cxPresc, focusedSamples: mbFocusedSamples, build: mbBuild, template: mbTemplate, count: mbCount, prompt: MB_PROMPT, promptBlocks: mbPromptBlocks, blocks: mbBlocks, day: mbDay, dayHtml: mbPlanDayHtml, planCfg: mbPlanCfg, refit: mbRefit, seconds: cxSessionSeconds, refresh: cxRefresh, view: r => cxSheet({ routine: r }) };
+/* ---------- FitIA v2.0.2: rutina semanal con IA ---------- */
+const WK_SPLITS = {
+  auto: { label:'La IA decide', seq:[['bp_push'],['bp_pull'],['bp_legs'],['box'],['caminar']] },
+  ppl: { label:'Push / Pull / Legs', seq:[['bp_push'],['bp_pull'],['bp_legs']] },
+  upperlower: { label:'Superior / inferior', seq:[['bp_upper'],['bp_lower']] },
+  boxwalk: { label:'Box + caminar', seq:[['box'],['caminar'],['bp_push'],['caminar'],['box'],['bp_pull'],['bp_mobility']] }
+};
+const WK_GROUPS = {};
+[
+ ['pecho',['bp_chest_up','bp_chest_mid','bp_chest_low']],
+ ['espalda',['bp_upper_back','bp_lats','bp_lower_back','bp_traps']],
+ ['hombros',['bp_delt_front','bp_delt_side','bp_delt_rear']],
+ ['core',['bp_abs','bp_obliques','bp_deep']],
+ ['gluteos',['bp_glutes','bp_glute_med','bp_abductors']],
+ ['pierna posterior',['bp_hams','bp_hips']]
+].forEach(([g,a])=>a.forEach(k=>WK_GROUPS[k]=g));
+const wkGroup=k=>WK_GROUPS[k]||k;
+const wkStrengthParts=()=>FitIAParts.groups.slice(1,4).flatMap(([,a])=>a.map(x=>x[0]));
+const wkLight=f=>['caminar','box','cardio','aire','airelibre','bp_mobility','deportes'].includes(f);
+const wkName=f=>plain(FitIAParts.label(f));
+const wkDayName=k=>CX_WD_FULL[k][0].toUpperCase()+CX_WD_FULL[k].slice(1);
+
+function wkDefaults(){
+  const p=cxCfgFromPrefs(),old=S.weeklyPrefs;
+  const per={};
+  CX_WD.forEach(([k])=>per[k]={minutes:[15,20,30,45,60,90].includes(+p.minutes)?+p.minutes:(+p.minutes||30),focus:[]});
+  const base={days:(p.weekdays&&p.weekdays.length?p.weekdays:[1,3,5]).slice(),per,auto:true,split:'auto',
+    goal:p.goal,level:p.level,equip:(window.FitIALib&&FitIALib.savedEquip())||p.equip||[],walking:true,injuries:p.injuries||[],intensity:p.intensity||'moderada'};
+  if(old&&typeof old==='object')return {...copyData(base),...copyData(old),per:{...per,...copyData(old.per||{})},equip:copyData(base.equip)};
+  return base;
+}
+function wkCleanFocus(input,c){
+  const a=Array.isArray(input)?input:typeof input==='string'?[input]:[];
+  const alias={push:'bp_push',pull:'bp_pull',legs:'bp_legs',upper:'bp_upper',lower:'bp_lower',boxeo:'box',boxing:'box',caminata:'caminar',walking:'caminar',movilidad:'bp_mobility'};
+  const out=[];
+  for(const raw of a){
+    if(typeof raw!=='string')continue;
+    let f=CX_FOCUS.some(x=>x[0]===raw)?raw:'';
+    if(!f){const n=norm(plain(raw)).trim();f=alias[n]||(Object.entries(FitIAParts.labels).find(([,l])=>norm(plain(l))===n)||[])[0]||'';}
+    if(f==='caminar'&&!c.walking)continue;
+    if(f&&!out.includes(f))out.push(f);
+  }
+  return out.slice(0,8);
+}
+function wkNorm(input){
+  const c=copyData(input||wkDefaults());
+  c.days=[...new Set((Array.isArray(c.days)?c.days:[]).map(Number).filter(d=>Number.isInteger(d)&&d>=0&&d<=6))];
+  if(!c.days.length)throw new Error('Elige al menos un día para entrenar');
+  c.auto=c.auto!==false;
+  c.split=WK_SPLITS[c.split]?c.split:'auto';
+  c.walking=c.walking!==false;
+  const base=cxNormCfg({...c,focus:['bp_full'],minutes:30,days:3,weekdays:c.days,mode:'sesion'});
+  Object.assign(c,{goal:base.goal,level:base.level,equip:base.equip,injuries:base.injuries,intensity:base.intensity});
+  delete c.focus;delete c.weekdays;delete c.mode;delete c.minutes;
+  c.per=c.per||{};
+  CX_WD.forEach(([k])=>{
+    const d=c.per[k]||{};
+    c.per[k]={minutes:clamp(Math.round(num(d.minutes,30))||30,5,120),focus:wkCleanFocus(d.focus,{walking:true})};
+  });
+  return c;
+}
+function wkFocusGroups(f){
+  if(wkLight(f))return [];
+  if(f==='hiit'||f==='calistenia')return [...new Set(wkStrengthParts().map(wkGroup))];
+  if(f==='full')f='bp_full';
+  return [...new Set(FitIAParts.partsOf(f).filter(x=>wkStrengthParts().includes(x)).map(wkGroup))];
+}
+function wkLibGroups(lib,e,part){
+  if(!lib||part==='warm'||part==='cool')return [];
+  if(e&&['warm','cool','mob','walk','cardio','box'].includes(e.mbType))return [];
+  if(['movilidad','estiramiento','caminar','cardio','box'].includes(mbType(lib)))return [];
+  return [...new Set(FitIAParts.tags(lib).map(wkGroup).filter(x=>x!=='cardio'&&x!=='bp_mobility'&&x!=='box'))];
+}
+function wkMuscles(r){
+  const out=new Set();
+  if(r)mbBlocks(r).forEach(b=>b.entries.forEach(({e,part})=>wkLibGroups(cxByName(e.name),e,part||b.part).forEach(g=>out.add(g))));
+  return out;
+}
+function wkIsAuto(c,wd){return c.auto?c.split==='auto':!c.per[wd].focus.length;}
+function wkSequence(c){
+  if(c.auto&&c.split!=='auto')return WK_SPLITS[c.split].seq;
+  if(c.goal==='box')return WK_SPLITS.boxwalk.seq;
+  if(c.goal==='movilidad')return [['bp_mobility'],['bp_upper'],['box'],['bp_lower']];
+  if(c.goal==='caminar'&&c.walking)return [['caminar'],['bp_upper'],['box'],['caminar'],['bp_lower']];
+  if(c.days.length>=5)return WK_SPLITS.auto.seq;
+  return WK_SPLITS.ppl.seq;
+}
+function wkDayCfg(c,wd,focus,week=1){
+  let f=wkCleanFocus(focus,c);
+  if(!f.length)f=[c.walking?'caminar':'bp_mobility'];
+  if(c.walking&&!f.includes('caminar')&&c.per[wd].minutes>=8)f.push('caminar');
+  const cfg=cxNormCfg({minutes:c.per[wd].minutes,focus:f,goal:c.goal,level:c.level,equip:c.equip,injuries:c.injuries,
+    intensity:c.intensity,xlStrict:true,mode:'sesion',weekdays:c.days,bpOffset:(week-1)%3,wkWeekly:1,wkNoWalk:!c.walking});
+  if(!c.walking&&cfg.goal==='caminar')cfg.goal='resistencia';
+  return cfg;
+}
+function wkSchedule(desired,forbidden,c,index=0){
+  let f=wkCleanFocus(desired,c),changed=false;
+  const out=[];
+  f.forEach(k=>{
+    const gs=wkFocusGroups(k);
+    if(!gs.some(g=>forbidden.has(g))){out.push(k);return;}
+    changed=true;
+    if(['hiit','calistenia'].includes(k))return;
+    FitIAParts.partsOf(k==='full'?'bp_full':k).forEach(p=>{if(wkStrengthParts().includes(p)&&!forbidden.has(wkGroup(p)))out.push(p);});
+  });
+  if(out.length)return {focus:[...new Set(out)],changed};
+  if(f.length||desired&&desired.length){
+    const seq=wkSequence(c).concat(WK_SPLITS.ppl.seq,WK_SPLITS.boxwalk.seq,[['bp_abs'],['bp_biceps'],['bp_traps'],['bp_mobility']]);
+    for(let i=0;i<seq.length;i++){
+      const opt=wkCleanFocus(seq[(i+index)%seq.length],c);
+      if(opt.length&&opt.every(k=>wkFocusGroups(k).every(g=>!forbidden.has(g)))&&opt.some(k=>!['caminar'].includes(k)))
+        return {focus:opt,changed:true};
+    }
+  }
+  return {focus:[c.walking&&(!f.length||f.includes('caminar'))?'caminar':'bp_mobility'],changed:changed||!!(desired&&desired.length&&!f.length)};
+}
+function wkSet(r,part,i,lib,change){
+  const list=mbGetList(r,part),old=list[i],total=cxExSec(old);
+  const n={...copyData(old),name:lib.n,kg:0};
+  if(change){n.focus=change.focus;n.mbType=change.type;n.mbName=change.title;}
+  delete n.wkBaseNotes;
+  n.mbNote=mbNote(lib,n.mbType);
+  mbSetTime(n,total,cxNormCfg(r.cfg||{}));
+  mbSetHint(n);
+  list[i]=n;
+}
+function wkWalk(lib){return !!lib&&(mbType(lib)==='caminar'||/^caminar( |$)/i.test(lib.n));}
+function wkAllowed(lib,cfg){
+  return !!lib&&cxUsable(lib,cfg)&&(!window.FitIALib||FitIALib.safeFor(lib,cfg))&&!/sparring|al fallo/i.test(lib.n)&&!(cfg.wkNoWalk&&wkWalk(lib));
+}
+function wkRepair(r,c,forbidden,week=new Map()){
+  const cfg=cxNormCfg(r.cfg),p=mbPool(cfg),P=FitIAParts;
+  const names=new Set(),fams=new Map(),max=window.FitIALib?FitIALib.maxFamily(cfg.minutes):1;
+  const ok=lib=>wkAllowed(lib,cfg);
+  let changed=false;
+  const entries=mbBlocks(r).flatMap(b=>b.entries.map(x=>({...x,part:x.part||b.part})));
+  for(const {e,i,part} of entries){
+    const lib=cxByName(e.name);
+    const conflict=l=>wkLibGroups(l,e,part).some(g=>forbidden.has(g));
+    const fam=lib?mbFam(lib.n):'';
+    const duplicate=!!lib&&(names.has(lib.n)||(fams.get(fam)||0)>=max);
+    let current=lib;
+    if(!ok(lib)||duplicate||conflict(lib)){
+      let candidates=[],preferred=null;
+      if(part==='warm')candidates=p.movilidad.slice();
+      else if(part==='cool')candidates=p.estiramiento.concat(p.movilidad);
+      else if(e.mbType==='walk')candidates=c.walking?mbWalkList(cfg):p.movilidad.concat(p.box);
+      else if(e.mbType==='mob')candidates=p.movilidad.concat(p.estiramiento);
+      else if(e.mbType==='box')candidates=p.box.slice();
+      else if(e.mbType==='cardio')candidates=p.cardio.concat(p.movilidad);
+      else if(e.focus&&P.isDetail(e.focus))candidates=mbPartsAvailable(cfg,e.focus).slice();
+      else candidates=p.fuerza.concat(p.calistenia);
+      const usable=(l,strict)=>ok(l)&&!conflict(l)&&!names.has(l.n)&&(!strict||(fams.get(mbFam(l.n))||0)<max);
+      let choices=candidates.filter(l=>usable(l,true));
+      if(!choices.length)choices=candidates.filter(l=>usable(l,false));
+      if(!choices.length&&part!=='warm'&&part!=='cool'){
+        let alternatives=cfg.focus.flatMap(f=>P.partsOf(f)).filter(f=>wkStrengthParts().includes(f)&&!forbidden.has(wkGroup(f)));
+        alternatives=alternatives.concat(wkStrengthParts().filter(f=>!forbidden.has(wkGroup(f))));
+        for(const f of alternatives){
+          choices=mbPartsAvailable(cfg,f).filter(l=>usable(l,true));
+          if(choices.length){preferred={focus:f,type:'a',title:'🎯 '+wkName(f)};break;}
+        }
+      }
+      if(!choices.length)choices=p.movilidad.concat(p.estiramiento,p.cardio).filter(l=>ok(l)&&!names.has(l.n));
+      if(!choices.length)choices=p.movilidad.concat(p.fuerza,p.estiramiento).filter(ok);
+      if(choices.length){
+        // Prioriza variantes sencillas y ejercicios que no se hayan usado tanto en la semana.
+        const sample=choices.slice(0,250);
+        let best=sample[0],score=Infinity;
+        for(const l of sample){
+          const s=(week.get(mbFam(l.n))||0)*1.5+(l.n.includes('(')?1:0)+Math.random()*2;
+          if(s<score){best=l;score=s;}
+        }
+        if(!preferred){
+          const t=mbType(best);
+          if(part!=='warm'&&part!=='cool'){
+            if(e.mbType==='walk'&&!c.walking)preferred={focus:t==='box'?'box':'bp_mobility',type:t==='box'?'box':'mob',title:t==='box'?'🥊 Box técnico':'🧘 Movilidad'};
+            else if(['movilidad','estiramiento'].includes(t)&&!['mob','walk','cardio'].includes(e.mbType))preferred={focus:'bp_mobility',type:'mob',title:'🧘 Movilidad'};
+          }
+        }
+        wkSet(r,part,i,best,preferred);
+        current=best;changed=true;
+      }
+    }
+    if(current){names.add(current.n);const f=mbFam(current.n);fams.set(f,(fams.get(f)||0)+1);week.set(f,(week.get(f)||0)+1);}
+  }
+  if(cxSessionSeconds(r)!==cfg.minutes*60||mbBlocks(r).some(b=>b.sec%60!==0))mbRefit(r,cfg);
+  mbAll(r).forEach(e=>{if(e.rpe!=null)e.rpe=Math.min(num(e.rpe,5)||5,cxRpeCap(cfg));});
+  return cxRefresh(r);
+}
+function wkAllAI(src){
+  if(!src||typeof src!=='object')return [];
+  const out=[];
+  if(Array.isArray(src.bloques))src.bloques.slice(0,40).forEach(b=>{if(b&&Array.isArray(b.ejercicios))out.push(...b.ejercicios.slice(0,12));});
+  ['calentamiento','ejercicios','finalizador','vueltaALaCalma','enfriamiento'].forEach(k=>{if(Array.isArray(src[k]))out.push(...src[k].slice(0,30));});
+  return out;
+}
+function wkAdapt(src,cfg,same){
+  if(!src||typeof src!=='object')return null;
+  const blocks=mbTemplate(cfg).blocks,map=new Map(),general=[];
+  const put=(b,arr,min)=>{
+    if(!map.has(b.id)){const o={id:b.id,nombre:b.title,ejercicios:[]};if(Number(min)>0)o.minutos=Number(min);map.set(b.id,o);}
+    map.get(b.id).ejercicios.push(...arr);
+  };
+  (Array.isArray(src.bloques)?src.bloques.slice(0,40):[]).forEach(ab=>{
+    if(!ab||typeof ab!=='object')return;
+    const arr=Array.isArray(ab.ejercicios)?ab.ejercicios.slice(0,12):[];
+    const n=norm(plain(ab.nombre||''));
+    let b=blocks.find(x=>!map.has(x.id)&&norm(plain(x.title))===n);
+    if(!b&&/calent/.test(n))b=blocks[0];
+    if(!b&&/enfri|vuelta a la calma/.test(n))b=blocks[blocks.length-1];
+    if(!b&&n)b=blocks.find(x=>!map.has(x.id)&&x.focus&&norm(wkName(x.focus))===n);
+    if(!b&&/camin/.test(n))b=blocks.find(x=>!map.has(x.id)&&x.type==='walk');
+    if(!b&&/\bbox/.test(n))b=blocks.find(x=>!map.has(x.id)&&x.type==='box');
+    if(!b&&same)b=blocks.find(x=>!map.has(x.id)&&x.id===Number(ab.id));
+    if(b)put(b,arr,ab.minutos);else general.push(...arr);
+  });
+  const out={bloques:[...map.values()].sort((a,b)=>a.id-b.id),ejercicios:general.concat(Array.isArray(src.ejercicios)?src.ejercicios:[])};
+  ['calentamiento','finalizador','vueltaALaCalma','enfriamiento'].forEach(k=>{if(Array.isArray(src[k]))out[k]=src[k];});
+  return out;
+}
+function wkDayKey(d){
+  if(!d||typeof d!=='object')return -1;
+  const v=d.dia??d.weekday??d.day;
+  if(typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=6)return v;
+  if(typeof v==='string'&&/^[0-6]$/.test(v))return +v;
+  if(typeof v==='string')return CX_WD_FULL.indexOf(norm(v).trim());
+  return -1;
+}
+function wkRecovery(c,src,i){
+  const defaultText=c.walking?'Caminata suave de 15 a 20 minutos y 5 minutos de movilidad, sin esfuerzo.':'Movilidad suave y respiración durante 10 a 15 minutos. Descansa y toma agua.';
+  let s=src&&typeof src.recuperacion==='string'?src.recuperacion.trim().slice(0,240):'';
+  if(!c.walking||!s)s=defaultText;
+  if(/sprint|hiit|máximo|maximo|sparring|al fallo/i.test(s))s=defaultText;
+  const p=mbPool(wkDayCfg(c,c.days[0],['bp_mobility'])),cfg=wkDayCfg(c,c.days[0],['bp_mobility']);
+  const pool=(c.walking?mbWalkList(cfg).slice(0,3):[]).concat(p.movilidad.slice(0,6));
+  const ex=pool.length?pool[i%pool.length]:null;
+  return {recovery:s,image:ex?ex.n:''};
+}
+function wkStored(p){return !!p&&!!S.coachPlan&&S.coachPlan.id===p.id;}
+function wkPersist(p){
+  if(wkStored(p))S.coachPlan=p;else S.weeklyDraft=p;
+  save();
+}
+function wkNeighbors(index){return [(index+6)%7,(index+1)%7];}
+
+async function wkGenerate(input,opts={}){
+  const c=wkNorm(input);
+  if(window.FitIALib)await FitIALib.ensure();
+  const existing=opts.existing||null;
+  let start=existing&&existing.end>=dkey()?existing.start:dkey();
+  if(existing&&opts.day!=null)start=existing.start;
+  const weekNo=existing?(existing.weeklyWeek||1):1;
+  const dates=Array.from({length:7},(_,i)=>addDays(start,i));
+  const wds=dates.map(d=>parseD(d).getDay());
+  const targets=opts.day!=null?[dates.indexOf(opts.day)]:[0,1,2,3,4,5,6];
+  if(targets[0]<0)throw new Error('Día no encontrado');
+  const oldDay=i=>existing?[...existing.days,...(existing.rest||[])].find(d=>d.date===dates[i]):null;
+  const seq=wkSequence(c);
+  const local={};
+  let ti=0;
+  dates.forEach((date,i)=>{
+    const wd=wds[i];if(!c.days.includes(wd))return;
+    if(c.auto)local[wd]=seq[ti%seq.length].slice();
+    else local[wd]=c.per[wd].focus.length?c.per[wd].focus.slice():seq[ti%seq.length].slice();
+    local[wd]=wkCleanFocus(local[wd],c);
+    if(!local[wd].length)local[wd]=['box'];
+    ti++;
+  });
+  // Distribución inicial equilibrada, también para regeneraciones.
+  const initial={};
+  dates.forEach((date,i)=>{
+    const wd=wds[i];if(!c.days.includes(wd))return;
+    const forbidden=new Set(),prev=wds[(i+6)%7];
+    if(i>0&&initial[prev])initial[prev].forEach(f=>wkFocusGroups(f).forEach(g=>forbidden.add(g)));
+    initial[wd]=wkSchedule(local[wd],forbidden,c,i).focus;
+  });
+  let ai=null,fallback='';
+  const key=getOpenAIKey();
+  if(!key)fallback='Sin clave de OpenAI: se creó con el generador sin conexión.';
+  else if(!isOnline())fallback='Sin conexión: se creó con el generador sin conexión.';
+  else{
+    try{
+      const base=wkDayCfg(c,c.days[0],['bp_full']);
+      const catalog={},pool=mbPool(base);
+      const sample=(list,n)=>{
+        const a=list.filter(e=>wkAllowed(e,base));
+        const sorted=a.map(e=>({e,s:Math.random()+(e.n.includes('(')?.8:0)-(FitIALib&&FitIALib.reqOf(e).length?.35:0)})).sort((a,b)=>a.s-b.s);
+        const out=[],fs=new Set();
+        for(const {e} of sorted){const f=mbFam(e.n);if(fs.has(f))continue;fs.add(f);out.push(e.n);if(out.length>=n)break;}
+        return out;
+      };
+      const needed=new Set();
+      const anyAuto=targets.some(i=>c.days.includes(wds[i])&&wkIsAuto(c,wds[i]));
+      if(anyAuto)wkStrengthParts().forEach(f=>needed.add(f));
+      targets.forEach(i=>{const wd=wds[i];if(c.days.includes(wd))initial[wd].forEach(f=>FitIAParts.partsOf(f==='full'?'bp_full':f).forEach(x=>{if(wkStrengthParts().includes(x))needed.add(x);}));});
+      needed.forEach(f=>{const a=sample(mbPartsAvailable(base,f),anyAuto?3:5);if(a.length)catalog[f]=a;});
+      catalog.movilidad=sample(pool.movilidad,6);
+      catalog.estiramiento=sample(pool.estiramiento,5);
+      catalog.box=sample(pool.box,6);
+      if(c.walking)catalog.caminar=sample(mbWalkList(base),6);
+      targets.forEach(i=>{const wd=wds[i];if(c.days.includes(wd))initial[wd].filter(f=>['cardio','hiit','calistenia','aire','airelibre','deportes'].includes(f)).forEach(f=>catalog[f]=sample(mbPartsAvailable(base,f),5));});
+      const dias=targets.map(i=>{
+        const wd=wds[i];
+        if(!c.days.includes(wd))return {dia:wd,nombreDia:CX_WD_FULL[wd],tipo:'descanso'};
+        const cfg=wkDayCfg(c,wd,initial[wd],weekNo);
+        return {dia:wd,nombreDia:CX_WD_FULL[wd],tipo:'entreno',minutos:cfg.minutes,enfoque:initial[wd],laIADecide:wkIsAuto(c,wd),
+          estructura:mbTemplate(cfg).blocks.map(b=>({id:b.id,nombre:plain(b.title),minutos:b.min,numeroEjercicios:b.count,...(b.focus?{parteDelCuerpo:b.focus}:{})}))};
+      });
+      const system=SAFETY_SYS+' Eres entrenador. Crea una rutina semanal en español de México. Devuelve SOLO JSON compacto con este formato: '+
+        '{"titulo":"...","division":"Push / Pull / Legs","dias":[{"dia":1,"tipo":"entreno","enfoque":["bp_push"],"bloques":[{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto"]}]},{"dia":2,"tipo":"descanso","recuperacion":"..."}]}. '+
+        'Devuelve todos los días solicitados, conservando el número dia. Los días de descanso tienen una sugerencia breve de recuperación activa. '+
+        'Cuando laIADecide sea true, elige una división coherente para toda la semana según objetivo y cantidad de días: por ejemplo Push/Pull/Legs, superior/inferior, o box y caminar. La estructura sugerida es solo una referencia: puedes cambiar enfoque y bloques. '+
+        'Cuando laIADecide sea false, respeta el enfoque y la estructura indicados. Usa claves de enfoque: bp_push, bp_pull, bp_legs, bp_upper, bp_lower, bp_full, box, caminar, bp_mobility o partes detalladas del catálogo. '+
+        'Cada día de entreno empieza con Calentamiento y termina con Enfriamiento, con varios bloques variados en medio. Los minutos enteros de cada bloque suman exactamente los minutos de ese día e incluyen descansos y transiciones. '+
+        'Usa únicamente nombres exactos del catálogo, adecuados a cada bloque. No repitas ejercicios ni variantes en un mismo día. Nunca entrenes fuerte el mismo grupo muscular en días consecutivos. Respeta materiales, lesiones y nivel. '+
+        (c.walking?'Incluye un bloque de caminata en cada día de entreno. ':'No incluyas caminatas. ')+
+        'No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring.';
+      const user={objetivo:lbl(CX_GOALS,c.goal),nivel:c.level,materiales:c.equip.length?c.equip:['peso corporal'],lesiones:c.injuries,
+        edad:num(S.profile.age)||'desconocida',rpeMaximo:cxRpeCap(base),caminar:c.walking,divisionSolicitada:c.auto?WK_SPLITS[c.split].label:'Por día',dias,ejerciciosPermitidos:catalog};
+      if(existing&&opts.day!=null){
+        const i=targets[0];
+        user.diasVecinos=wkNeighbors(i).map(j=>{const d=oldDay(j);return d?{dia:d.weekday,enfoque:d.focus||[],tipo:d.routine?'entreno':'descanso'}:null;}).filter(Boolean);
+        const old=oldDay(i);
+        if(old&&old.routine)user.variarDe=mbAll(old.routine).map(e=>e.name);
+        user.regenerar=true;
+      }else if(existing)user.regenerar='Crea una variante diferente de la semana anterior.';
+      let timer;
+      try{
+        const txt=await Promise.race([openaiChat([{role:'system',content:system},{role:'user',content:JSON.stringify(user)}],{json:true,temperature:existing?.7:.5},key),
+          new Promise((_,rej)=>{timer=setTimeout(()=>rej(new Error('timeout')),75000);})]);
+        const data=parseJSON(txt);
+        if(!data||!Array.isArray(data.dias)||!data.dias.length)throw new Error('badjson');
+        const valid=data.dias.some((d,ix)=>{
+          const wd=wkDayKey(d);const i=wds.indexOf(wd);
+          return targets.includes(i)&&c.days.includes(wd)&&wkAllAI(d).some(x=>wkAllowed(mbResolve(x),base));
+        });
+        const needsTraining=targets.some(i=>c.days.includes(wds[i]));
+        if(needsTraining&&!valid)throw new Error('badjson');
+        if(!needsTraining&&!data.dias.some(d=>targets.includes(wds.indexOf(wkDayKey(d)))))throw new Error('badjson');
+        ai=new Map();
+        data.dias.forEach(d=>{const wd=wkDayKey(d);if(wd>=0&&!ai.has(wd))ai.set(wd,d);});
+        ai.title=typeof data.titulo==='string'?data.titulo.trim().slice(0,80):'';
+        ai.division=typeof data.division==='string'?data.division.trim().slice(0,80):'';
+      }finally{clearTimeout(timer);}
+    }catch(e){ai=null;fallback='La IA no estuvo disponible o devolvió una respuesta inválida. Se creó con el generador sin conexión.';}
+  }
+
+  const plan=existing?copyData(existing):{id:uid(),v:2,weekly:1,created:Date.now(),weeks:1,weeklyWeek:1,source:'local',days:[],rest:[]};
+  plan.start=start;plan.end=dates[6];plan.weeklyCfg=copyData(c);
+  plan.cfg=cxNormCfg({...wkDayCfg(c,c.days[0],['bp_full']),weekdays:c.days});
+  const result=dates.map((d,i)=>existing&&opts.day!=null?copyData(oldDay(i)||null):null);
+  const week=new Map();
+  result.forEach((d,i)=>{if(d&&d.routine&&targets[0]!==i)mbAll(d.routine).forEach(e=>week.set(mbFam(e.name),(week.get(mbFam(e.name))||0)+1));});
+  if(existing)targets.forEach(i=>{const d=oldDay(i);if(d&&d.routine)mbAll(d.routine).forEach(e=>{if(!['warm','cool'].includes(e.mbType))week.set(mbFam(e.name),(week.get(mbFam(e.name))||0)+1);});});
+
+  // Decide la distribución antes de construir para considerar días manuales posteriores.
+  const chosen={};
+  for(const i of targets){
+    const wd=wds[i];if(!c.days.includes(wd))continue;
+    const src=ai&&ai.get(wd);
+    let desired=local[wd];
+    if(wkIsAuto(c,wd)){
+      desired=initial[wd];
+      if(src){const f=wkCleanFocus(src.enfoque,c);if(f.length)desired=f;}
+    }
+    chosen[i]=desired;
+  }
+  for(const i of targets){
+    const wd=wds[i],src=ai?ai.get(wd):null;
+    if(!c.days.includes(wd)){
+      result[i]={date:dates[i],week:1,weekday:wd,label:'Descanso activo',weekly:1,...wkRecovery(c,src,i)};
+      continue;
+    }
+    const forbidden=new Set();
+    for(const j of wkNeighbors(i)){
+      if(result[j]&&result[j].routine)wkMuscles(result[j].routine).forEach(g=>forbidden.add(g));
+      else if(targets.includes(j)&&!result[j]&&c.days.includes(wds[j])&&wkIsAuto(c,wd)&&!wkIsAuto(c,wds[j])){
+        (c.auto?local[wds[j]]:c.per[wds[j]].focus).forEach(f=>wkFocusGroups(f).forEach(g=>forbidden.add(g)));
+      }
+    }
+    const sch=wkSchedule(chosen[i],forbidden,c,i);
+    const cfg=wkDayCfg(c,wd,sch.focus,weekNo);
+    let r;
+    const same=src&&wkCleanFocus(src.enfoque,c).join('|')===sch.focus.join('|');
+    try{
+      const adapted=src?wkAdapt(src,cfg,same):null;
+      if(!adapted||!wkAllAI(adapted).some(x=>wkAllowed(mbResolve(x),cfg)))throw new Error('local');
+      r=mbBuild(cfg,adapted,{week});
+    }catch(_){r=mbBuild(cfg,null,{week});}
+    wkRepair(r,c,forbidden);
+    let shown=sch.focus;
+    if(shown.length>3){
+      const actual=new Set(r.exercises.map(e=>e.focus));
+      const filtered=shown.filter(f=>actual.has(f)||(FitIAParts.partsOf(f)||[]).some(x=>actual.has(x)));
+      if(filtered.length)shown=filtered;
+    }
+    const label=shown.slice(0,3).map(wkName).join(' + ')+(shown.length>3?' + '+ (shown.length-3) :'');
+    r.id=uid();
+    r.name=label+' · '+fmtShort(dates[i]);
+    r.planRef={planId:plan.id,week:weekNo,date:dates[i]};
+    const note=sch.changed?(wkCleanFocus(chosen[i],c).length?'Ajustado para evitar entrenar los mismos músculos en días consecutivos.':'Ajustado a tu preferencia de caminata.'):'';
+    result[i]={date:dates[i],week:1,weekday:wd,label,tag:weekNo>1?'Progresión':'Base',weekly:1,focus:sch.focus,minutes:cfg.minutes,note,routine:r};
+  }
+  plan.days=result.filter(d=>d&&d.routine);
+  plan.rest=result.filter(d=>d&&!d.routine);
+  if(opts.day==null){
+    plan.source=ai?'ai':'local';
+    plan.title=ai&&ai.title?ai.title:'Rutina semanal · '+plain(lbl(CX_GOALS,c.goal));
+    const used=plan.days.map(d=>d.focus.join('|'));
+    plan.division=ai&&ai.division?ai.division:c.auto&&c.split!=='auto'?WK_SPLITS[c.split].label:!c.auto?'Personalizada':used.some(x=>x.includes('bp_push'))&&used.some(x=>x.includes('bp_pull'))?'Push / Pull / Legs':'Semana variada';
+    plan.fallback=fallback;
+  }else plan.fallback=fallback;
+  return plan;
+}
+
+function wkNext(p){
+  const n=copyData(p),oldId=n.id;
+  n.id=uid();n.previousId=oldId;n.created=Date.now();
+  let shift=7;
+  while(addDays(p.end,shift)<dkey())shift+=7;
+  n.start=addDays(p.start,shift);n.end=addDays(p.end,shift);
+  n.weeklyWeek=(p.weeklyWeek||1)+1;
+  const deload=n.weeklyWeek%4===0;
+  n.days.concat(n.rest||[]).forEach(d=>{
+    d.date=addDays(d.date,shift);delete d.done;delete d.ignoredWorkouts;
+    if(!d.routine)return;
+    const r=d.routine,cfg=cxNormCfg(r.cfg||{}),cap=cxRpeCap(cfg);
+    r.id=uid();r.name=d.label+' · '+fmtShort(d.date);r.planRef={planId:n.id,week:n.weeklyWeek,date:d.date};
+    d.tag=deload?'Descarga':'Progresión';
+    (r.exercises||[]).concat(r.finisherItems||[]).forEach(e=>{
+      const base=e.wkBaseNotes!=null?e.wkBaseNotes:(e.notes||'');
+      e.wkBaseNotes=base;
+      let tip='';
+      if(deload){e.rpe=Math.max(3,(num(e.rpe)||5)-1);tip='Semana de descarga: trabaja a un ritmo cómodo.';}
+      else{
+        if(e.mbType==='mob'||e.mbType==='warm'||e.mbType==='cool')tip='Progresión: mejora el control y el rango de movimiento sin dolor.';
+        else if(e.mbType==='walk'||e.mbType==='cardio'){e.rpe=Math.min(cap,(num(e.rpe)||5)+.5);tip='Progresión: camina o avanza un poco más ágil, sin dejar de poder conversar.';}
+        else if(e.mbType==='box'){e.rpe=Math.min(cap,(num(e.rpe)||5)+.5);tip='Progresión: combina movimientos con mejor técnica y mantiene la guardia.';}
+        else{
+          e.rpe=Math.min(cap,(num(e.rpe)||5)+.5);
+          if(num(e.kg)>0)e.kg=Math.round((num(e.kg)+(cxSafe()?.5:1))*2)/2;
+          tip='Progresión: busca una o dos repeticiones controladas más, o baja un poco más lento, sin perder la técnica.';
+        }
+      }
+      e.notes=tip+(base?' '+base:'');
+    });
+    mbRefit(r,{...cfg,minutes:d.minutes||r.targetMin});
+    cxRefresh(r);
+  });
+  n.fallback='';
+  n.progression=deload?'Semana de descarga: mantiene los tiempos y baja la intensidad.':'Progresión: mismos ejercicios y tiempos, con un esfuerzo ligeramente mayor sin superar tu límite.';
+  return n;
+}
+function wkRoutineNeighborMuscles(r){
+  const out=new Set();
+  for(const p of [S.coachPlan,S.weeklyDraft]){
+    if(!p||!p.weekly)continue;
+    const d=(p.days||[]).find(x=>x.routine&&x.routine.id===r.id);
+    if(!d)continue;
+    p.days.forEach(x=>{if(x!==d&&(x.date===addDays(d.date,1)||x.date===addDays(d.date,-1)||x.date===addDays(d.date,6)||x.date===addDays(d.date,-6)))wkMuscles(x.routine).forEach(g=>out.add(g));});
+  }
+  return out;
+}
+
+
+function wkModeHtml(mode){
+  return '<div class="seg wk-modes" style="margin-bottom:12px">'+[['sesion','Una sesión'],['semanal','Semana con IA'],['plan','Plan de semanas']].map(([k,l])=>'<button type="button" data-mode="'+k+'" class="'+(mode===k?'on':'')+'">'+l+'</button>').join('')+'</div>';
+}
+function wkController(ctx){
+  const {body,footer}=ctx;
+  let c=copyData(ctx.plan&&ctx.plan.weeklyCfg?ctx.plan.weeklyCfg:wkDefaults());
+  let p=ctx.plan||null,busy=false;
+  const expanded=new Set();
+  let editing=null;
+  const scroll=()=>body.closest('.body');
+  const setTop=v=>{const s=scroll();if(s)s.scrollTop=v;};
+  const top=()=>scroll()?scroll().scrollTop:0;
+  const img=n=>n&&window.FitIAImages?FitIAImages.html(n,'sm'):'';
+  const alive=()=>!ctx.closed();
+
+  function form(){
+    busy=false;
+    ctx.setWeekly();
+    let h=wkModeHtml('semanal')+'<h3>Rutina semanal con IA</h3><p class="small muted">Elige tus días y la IA preparará los próximos 7 días.</p>';
+    const active=cxActivePlan();
+    if(active&&active.weekly)h+='<button type="button" class="btn block" data-wk="view-saved" style="margin-bottom:8px">📅 Ver mi rutina semanal guardada</button>';
+    if(S.weeklyDraft&&(!active||S.weeklyDraft.id!==active.id))h+='<button type="button" class="btn block" data-wk="view-draft" style="margin-bottom:8px">📝 Ver borrador sin guardar</button>';
+    h+='<h3>1. ¿Qué días entrenas?</h3><div class="wk-days">'+CX_WD.map(([k,l])=>'<label class="wk-daypick '+(c.days.includes(k)?'on':'')+'"><input type="checkbox" data-wk-check="'+k+'" aria-label="'+esc(wkDayName(k))+'" '+(c.days.includes(k)?'checked':'')+'><b>'+l+'</b><small>'+CX_WD_FULL[k].slice(0,3)+'</small></label>').join('')+'</div>';
+    h+='<h3 class="wk-h">2. Tiempo y partes del cuerpo por día</h3><div class="seg" style="margin:8px 0"><button type="button" data-wk-auto="1" class="'+(c.auto?'on':'')+'">La IA decide</button><button type="button" data-wk-auto="0" class="'+(!c.auto?'on':'')+'">Elegir por día</button></div>';
+    if(c.auto)h+='<label class="f">División de la semana</label><select class="inp" id="wkSplit">'+Object.entries(WK_SPLITS).map(([k,v])=>'<option value="'+k+'" '+(c.split===k?'selected':'')+'>'+esc(k==='auto'?'La IA decide (Push/Pull/Legs, superior/inferior…)':v.label)+'</option>').join('')+'</select><p class="small muted">Deja que la IA distribuya la semana o elige una división.</p>';
+    else h+='<label class="f">Aplicar una división a todos los días</label><div class="chips qr-chips">'+['ppl','upperlower','boxwalk'].map(k=>'<button type="button" class="chip" data-wk-preset="'+k+'">'+esc(WK_SPLITS[k].label)+'</button>').join('')+'</div>';
+    h+=CX_WD.filter(([k])=>c.days.includes(k)).map(([k])=>{
+      const d=c.per[k];
+      return '<div class="card tight wk-config-day"><div class="wk-time"><b>'+esc(wkDayName(k))+'</b><label><input class="inp" type="number" min="5" max="120" step="1" inputmode="numeric" data-wk-min="'+k+'" aria-label="Minutos del '+esc(CX_WD_FULL[k])+'" value="'+esc(d.minutes)+'"><span>min</span></label></div>'+
+        (!c.auto?'<div class="wk-dayfocus"><span class="small">'+(d.focus.length?esc(d.focus.map(wkName).join(', ')):'✨ La IA decide')+'</span><div class="row" style="gap:4px"><button type="button" class="btn sm" data-wk-edit="'+k+'">'+(editing===k?'Listo':'Elegir partes')+'</button>'+(d.focus.length?'<button type="button" class="btn sm" data-wk-clear="'+k+'">La IA decide</button>':'')+'</div></div>'+(editing===k?FitIAParts.html(d.focus,true):''):'')+'</div>';
+    }).join('');
+    if(c.days.length>1)h+='<button type="button" class="link small" data-wk="same-time" style="margin-bottom:4px">Usar el tiempo del '+esc(CX_WD_FULL[CX_WD.find(([k])=>c.days.includes(k))[0]])+' para todos los días</button>';
+    h+='<h3 class="wk-h">3. Tu objetivo</h3>'+cxChips(CX_GOALS,'wk-goal',k=>c.goal===k);
+    h+='<h3 class="wk-h">4. Tu nivel</h3>'+cxChips(CX_LEVELS,'wk-level',k=>c.level===k);
+    if(window.FitIALib)h+=FitIALib.equipSectionHtml(c).replace('5. Materiales disponibles','5. Materiales disponibles');
+    h+='<h3 class="wk-h">6. Caminata</h3><label class="wk-check"><input type="checkbox" id="wkWalking" '+(c.walking?'checked':'')+'><span>Incluir caminata en la semana</span></label>';
+    h+='<details class="wk-extra"><summary>Lesiones o zonas a evitar (opcional)</summary>'+cxChips(typeof CX_INJ!=='undefined'?CX_INJ:[],'wk-inj',k=>(c.injuries||[]).includes(k),true)+'</details>';
+    h+='<div class="note" style="margin-top:12px">'+(getOpenAIKey()&&isOnline()?'La IA usará gpt-4o-mini de OpenAI. Si no responde, se crea con el generador sin conexión.':'Se creará con el generador sin conexión, usando la biblioteca de ejercicios.')+(cxSafe()?'<br>Para tu edad: técnica primero, RPE máximo 7 y volumen moderado.':'')+'</div>';
+    if(p)h+='<button type="button" class="btn block" data-wk="back-plan" style="margin-top:10px">Volver al plan</button>';
+    body.innerHTML=h;body.onclick=null;body.oninput=null;body.onchange=null;
+    footer.innerHTML='<button class="btn primary block" id="wkGo">✨ Crear mi rutina semanal</button>';
+    $$('[data-mode]',body).forEach(b=>b.onclick=()=>{if(b.dataset.mode!=='semanal')ctx.back(b.dataset.mode);});
+    const redraw=()=>{const t=top();form();setTop(t);};
+    $$('[data-wk-check]',body).forEach(x=>x.onchange=()=>{const k=+x.dataset.wkCheck;c.days=x.checked?[...new Set(c.days.concat(k))]:c.days.filter(d=>d!==k);if(editing===k&&!x.checked)editing=null;redraw();});
+    $$('[data-wk-min]',body).forEach(x=>x.oninput=()=>{c.per[+x.dataset.wkMin].minutes=x.value===''?'':Number(x.value);});
+    $$('[data-wk-auto]',body).forEach(b=>b.onclick=()=>{c.auto=b.dataset.wkAuto==='1';editing=null;redraw();});
+    if($('#wkSplit',body))$('#wkSplit',body).onchange=e=>{c.split=e.target.value;};
+    $$('[data-wk-preset]',body).forEach(b=>b.onclick=()=>{
+      const seq=WK_SPLITS[b.dataset.wkPreset].seq;
+      CX_WD.filter(([k])=>c.days.includes(k)).forEach(([k],i)=>c.per[k].focus=seq[i%seq.length].slice());
+      editing=null;redraw();
+    });
+    $$('[data-wk-edit]',body).forEach(b=>b.onclick=()=>{const k=+b.dataset.wkEdit;editing=editing===k?null:k;redraw();});
+    $$('[data-wk-clear]',body).forEach(b=>b.onclick=()=>{c.per[+b.dataset.wkClear].focus=[];redraw();});
+    if(editing!=null){
+      const proxy={get focus(){return c.per[editing].focus;},set focus(v){c.per[editing].focus=v;}};
+      FitIAParts.bind(body,proxy,redraw);
+    }
+    $$('[data-wk-goal]',body).forEach(b=>b.onclick=()=>{c.goal=b.dataset.wkGoal;redraw();});
+    $$('[data-wk-level]',body).forEach(b=>b.onclick=()=>{c.level=b.dataset.wkLevel;redraw();});
+    $$('[data-wk-inj]',body).forEach(b=>b.onclick=()=>{const k=b.dataset.wkInj;c.injuries=c.injuries||[];c.injuries=c.injuries.includes(k)?c.injuries.filter(x=>x!==k):c.injuries.concat(k);redraw();});
+    $$('[data-eq]',body).forEach(b=>b.onclick=()=>{
+      const k=b.dataset.eq;
+      if(k==='nada')c.equip=[];else c.equip=(c.equip||[]).includes(k)?c.equip.filter(x=>x!==k):(c.equip||[]).filter(x=>x!=='nada').concat(k);
+      if(window.FitIALib)FitIALib.onEquipChange(c);
+      redraw();
+    });
+    if(window.FitIALib)FitIALib.bindEquip(body,c,redraw);
+    $('#wkWalking',body).onchange=e=>{c.walking=e.target.checked;};
+    body.onclick=e=>{
+      const b=e.target.closest('[data-wk]');if(!b)return;
+      const a=b.dataset.wk;
+      if(a==='same-time'){const first=CX_WD.find(([k])=>c.days.includes(k))[0],m=c.per[first].minutes;c.days.forEach(k=>c.per[k].minutes=m);redraw();}
+      if(a==='view-saved'){p=S.coachPlan;c=copyData(p.weeklyCfg);view(true);}
+      if(a==='view-draft'){p=S.weeklyDraft;c=copyData(p.weeklyCfg);view(true);}
+      if(a==='back-plan')view(true);
+    };
+    $('#wkGo',footer).onclick=async()=>{
+      if(!c.days.length){toast('Elige al menos un día para entrenar');return;}
+      const bad=c.days.find(k=>{const m=c.per[k].minutes;return m===''||!Number.isInteger(Number(m))||Number(m)<5||Number(m)>120;});
+      if(bad!=null){toast('Elige de 5 a 120 minutos para el '+CX_WD_FULL[bad]);return;}
+      c=wkNorm(c);S.weeklyPrefs=copyData(c);save();
+      p=null;
+      await generate();
+    };
+  }
+
+  async function generate(){
+    if(busy)return;
+    busy=true;
+    body.innerHTML='<div class="empty" style="padding:45px 10px"><div style="font-size:36px;margin-bottom:12px">✨</div><b>Preparando tu semana…</b><p class="small">Adaptándola a tus días, tiempo y materiales.</p></div>';
+    footer.innerHTML='';body.onclick=null;
+    try{p=await wkGenerate(c);wkPersist(p);}
+    catch(e){p=null;toast('No se pudo crear la rutina semanal. Inténtalo de nuevo.');console.error(e);}
+    busy=false;
+    if(!alive())return;
+    view(true);
+  }
+
+  async function regenerate(day){
+    if(busy)return;
+    const days=day?[...p.days,...(p.rest||[])].filter(d=>d.date===day):p.days;
+    if(days.some(d=>d.routine&&cxDayDone(d))){
+      if(!await confirmBox('¿Regenerar '+(day?'este día':'la semana')+'? Se quitará la marca de completado de los días regenerados.','Regenerar'))return;
+    }
+    busy=true;
+    const before=p;
+    body.innerHTML='<div class="empty" style="padding:45px 10px"><div style="font-size:36px;margin-bottom:12px">✨</div><b>'+(day?'Preparando este día…':'Preparando tu semana…')+'</b><p class="small">Adaptándola a tus días, tiempo y materiales.</p></div>';
+    footer.innerHTML='';body.onclick=null;
+    try{
+      const opts={existing:before};if(day)opts.day=day;
+      p=await wkGenerate(before.weeklyCfg,opts);
+      wkPersist(p);
+    }catch(e){p=before;toast('No se pudo regenerar. Inténtalo de nuevo.');}
+    busy=false;
+    if(!alive())return;
+    if(day)expanded.add(day);else expanded.clear();
+    view(!day);
+    if(day){const el=$$('[data-wk-day]',body).find(x=>x.dataset.wkDay===day);if(el)el.scrollIntoView({block:'start'});}
+    try{render();}catch(_){}
+  }
+
+  async function start(d){
+    if(!d)return;
+    let r=d.routine;
+    if(!r){
+      const c0=p.weeklyCfg,wd=d.weekday;
+      const cc=copyData(c0);
+      // La recuperación activa es una sesión suave y corta.
+      cc.per[wd]={minutes:15,focus:[]};
+      if(!cc.days.includes(wd))cc.days.push(wd);
+      r=mbBuild(cxNormCfg({...wkDayCfg(cc,wd,[cc.walking?'caminar':'bp_mobility']),intensity:'suave'}));
+      r.name='Recuperación activa · '+fmtShort(d.date);
+      r.planRef={planId:p.id,week:p.weeklyWeek||1,date:d.date};
+      d.recoveryRoutine=d.recoveryRoutine||r;
+      r=d.recoveryRoutine;
+      wkPersist(p);
+    }
+    const ok=await cxStartSession(r);
+    if(ok)cxOpenGuide();
+  }
+
+  function dayContent(d){
+    if(!d.routine)return '<div class="item wk-ex">'+img(d.image)+'<div class="grow"><b>Recuperación activa</b><span>'+esc(d.recovery)+'</span></div></div>';
+    const r=d.routine;
+    return (d.note?'<p class="small muted">'+esc(d.note)+'</p>':'')+mbBlocks(r).map((b,bi)=>'<section class="wk-block"><h4>'+esc((bi+1)+'. '+b.title)+' · '+esc(mbDur(b.sec))+'</h4>'+
+      b.entries.map(({e,i,part})=>'<div class="item wk-ex" data-cx="'+i+'" data-block="'+esc(part||b.part)+'">'+img(e.name)+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+cxPresc(e)+'</span>'+(e.notes?'<span class="muted">'+esc(e.notes)+'</span>':'')+'</div><button type="button" class="btn sm" data-wk="swap" data-date="'+d.date+'" aria-label="Cambiar ejercicio">↻ Cambiar</button></div>').join('')+'</section>').join('');
+  }
+  function findDay(date){return p?[...p.days,...(p.rest||[])].find(d=>d.date===date):null;}
+  function done(d){return d.routine?cxDayDone(d):!!d.done;}
+
+  function view(reset){
+    if(!p)return form();
+    ctx.setWeekly();
+    const canonical=wkStored(p)?S.coachPlan:S.weeklyDraft&&S.weeklyDraft.id===p.id?S.weeklyDraft:p;
+    p=canonical;
+    const all=[...p.days,...(p.rest||[])].sort((a,b)=>a.date.localeCompare(b.date));
+    if(reset){expanded.clear();const first=all.find(d=>d.date===dkey())||all.find(d=>d.routine)||all[0];if(first)expanded.add(first.date);}
+    const saved=wkStored(p),count=p.days.filter(cxDayDone).length;
+    let h='<div class="card wk-summary"><div class="row wrap-row" style="gap:6px"><span class="tag g">'+(p.source==='ai'?'✨ Con IA':'⚙️ Sin conexión')+'</span><span class="tag">'+(saved?'Guardado':'Sin guardar')+'</span>'+(p.weeklyWeek>1?'<span class="tag">Semana '+p.weeklyWeek+'</span>':'')+'</div>'+
+      '<h3 style="margin-top:8px">'+esc(p.title)+'</h3><div class="small muted">'+esc(fmtShort(p.start)+' – '+fmtShort(p.end))+' · '+esc(p.division||'')+'</div>'+
+      '<div class="bar" style="margin:8px 0"><i style="width:'+(count/Math.max(1,p.days.length)*100)+'%;background:var(--acc)"></i></div><div class="small">'+count+'/'+p.days.length+' entrenamientos completados</div></div>';
+    if(p.fallback)h+='<div class="note" style="margin-bottom:10px">'+esc(p.fallback)+'</div>';
+    if(p.progression)h+='<div class="note" style="margin-bottom:10px">📈 '+esc(p.progression)+'</div>';
+    h+=all.map(d=>{
+      const r=d.routine,isDone=done(d),open=expanded.has(d.date);
+      return '<section class="card tight wk-day '+(d.date===dkey()?'wk-today':'')+'" data-wk-day="'+d.date+'"><div class="between"><div><b>'+(isDone?'✅ ':d.date===dkey()?'📍 ':'')+esc(wkDayName(d.weekday))+' '+esc(fmtShort(d.date))+'</b><div>'+esc(d.label)+'</div><div class="small muted">'+(r?esc(d.minutes||r.estMin)+' min · '+mbBlocks(r).length+' bloques':'Descanso')+'</div></div>'+
+        '<button type="button" class="btn sm" data-wk="toggle" data-date="'+d.date+'" aria-expanded="'+open+'">'+(open?'Ocultar':'Ver día')+'</button></div>'+
+        (!open&&r?'<div class="wk-thumbs">'+r.exercises.slice(0,4).map(e=>img(e.name)).join('')+'</div>':'')+
+        (!open&&!r?'<p class="small muted">'+esc(d.recovery)+'</p>':'')+
+        (open?'<div class="wk-content">'+dayContent(d)+'</div>':'')+
+        '<div class="wk-actions">'+(r?'<button type="button" class="btn sm primary" data-wk="start" data-date="'+d.date+'">▶ Empezar hoy</button>':'<button type="button" class="btn sm" data-wk="start" data-date="'+d.date+'">▶ Empezar recuperación</button>')+
+        '<button type="button" class="btn sm" data-wk="done" data-date="'+d.date+'" aria-pressed="'+isDone+'">'+(isDone?'✓ Completado':'Marcar como hecho')+'</button>'+
+        '<button type="button" class="btn sm" data-wk="regen-day" data-date="'+d.date+'">↻ Regenerar día</button></div></section>';
+    }).join('');
+    h+='<div class="wk-bottom"><button type="button" class="btn block" data-wk="next">📈 Repetir la próxima semana con progresión</button><button type="button" class="btn block" data-wk="regen">↻ Regenerar toda la semana</button><button type="button" class="btn block" data-wk="edit">Cambiar opciones</button></div>';
+    const t=top();
+    body.innerHTML=h;body.oninput=null;body.onchange=null;
+    footer.innerHTML=saved?'<button type="button" class="btn block" id="wkSaved">✓ Plan guardado en tu calendario</button>':'<button type="button" class="btn primary block" id="wkSave">💾 Guardar plan semanal</button>';
+    setTop(reset?0:t);
+    if(!saved)$('#wkSave',footer).onclick=async()=>{
+      if(S.coachPlan&&S.coachPlan.id!==p.id&&!await confirmBox('Ya tienes un plan activo. ¿Reemplazarlo por esta rutina semanal?','Reemplazar'))return;
+      S.coachPlan=p;
+      if(S.weeklyDraft&&S.weeklyDraft.id===p.id)delete S.weeklyDraft;
+      save();render();view();toast('Plan semanal guardado');
+    };
+    body.onclick=async e=>{
+      const b=e.target.closest('[data-wk]');if(!b||busy)return;
+      const a=b.dataset.wk,d=findDay(b.dataset.date);
+      if(a==='toggle'&&d){if(expanded.has(d.date))expanded.delete(d.date);else expanded.add(d.date);view();}
+      if(a==='start'&&d)await start(d);
+      if(a==='swap'&&d&&d.routine){
+        const card=b.closest('[data-cx]'),part=card.dataset.block,i=+card.dataset.cx,r=d.routine;
+        mbOpenChoices(r,part,i,name=>{
+          if(!cxSwap(r,part,i,name))return false;
+          const ex=mbGetList(r,part)[i];
+          if(p.weeklyWeek>1&&ex&&part!=='warm'&&part!=='cool'){
+            ex.wkBaseNotes=ex.notes||'';
+            ex.notes=(p.weeklyWeek%4===0?'Semana de descarga: trabaja a un ritmo cómodo.':'Progresión: sigue mejorando la técnica y el control.')+' '+ex.wkBaseNotes;
+          }
+          wkPersist(p);mbPersist(r,{onlyExisting:true});view();return true;
+        });
+      }
+      if(a==='done'&&d){
+        const now=done(d);
+        d.done=!now;
+        if(now&&d.routine)d.ignoredWorkouts=(S.workouts||[]).filter(w=>w.routineId===d.routine.id).length;
+        else delete d.ignoredWorkouts;
+        wkPersist(p);view();render();
+      }
+      if(a==='regen-day'&&d)await regenerate(d.date);
+      if(a==='regen')await regenerate();
+      if(a==='edit'){c=copyData(p.weeklyCfg);form();setTop(0);}
+      if(a==='next'){
+        if(!await confirmBox('¿Preparar los siguientes 7 días con progresión? Se restablecerán las marcas de completado de esta semana.','Preparar siguiente semana'))return;
+        const wasSaved=wkStored(p);
+        p=wkNext(p);
+        if(wasSaved){S.coachPlan=p;save();render();}else wkPersist(p);
+        view(true);toast('Siguiente semana lista con progresión');
+      }
+    };
+  }
+  if(p)view(true);else form();
+  return {form,view};
+}
+function wkOpenPlan(p,day){
+  cxSheet({mode:'semanal',weeklyPlan:p,weeklyDay:day});
+}
+
+window.FitIABlocks = { weekly: { generate: wkGenerate, defaults: wkDefaults, muscles: r => [...wkMuscles(r)], next: wkNext }, weeklyView: () => cxSheet({ mode: 'semanal' }), ensure: mbEnsure, ensurePlan: mbEnsurePlan, persist: mbPersist, persistExisting: mbPersistExisting, swapSheet: cxSwapSheet, cuesHtml: cxHowHtml, presc: cxPresc, focusedSamples: mbFocusedSamples, build: mbBuild, template: mbTemplate, count: mbCount, prompt: MB_PROMPT, promptBlocks: mbPromptBlocks, blocks: mbBlocks, day: mbDay, dayHtml: mbPlanDayHtml, planCfg: mbPlanCfg, refit: mbRefit, seconds: cxSessionSeconds, refresh: cxRefresh, view: r => cxSheet({ routine: r }) };
 window.FitIACoach = Object.assign(window.FitIACoach || {}, { swapMulti: (r,i) => cxSwap(r,'main',i,''), last: () => CX_LAST,  cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds, cxFromAI, cxFitSession, cxGuideSteps, cxOpenGuide });
 
 const _cxRoutineMinutes = routineMinutes;

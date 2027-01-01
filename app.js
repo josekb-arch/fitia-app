@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.0.2';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2535,6 +2535,17 @@ function scrollChat() { setTimeout(() => window.scrollTo({ top: document.body.sc
 let PLAN_CFG = { days: 4, minutes: 45, level: 'principiante', equip: ['gym', 'costal', 'guantes'] };
 const EQUIPS = [['gym', '🏋️ Gym (pesas/máquinas)'], ['costal', '🥊 Costal'], ['guantes', '🧤 Guantes'], ['cuerda', '🪢 Cuerda'], ['mancuernas', '🏠 Mancuernas en casa'], ['nada', '🤸 Sin equipo']];
 function planHtml() {
+  if(window.FitIABlocks && FitIABlocks.weeklyView){
+    const active=S.coachPlan&&S.coachPlan.weekly?S.coachPlan:null;
+    let h='<div class="card"><h3>Rutina semanal con IA</h3><p class="small muted">Elige tus días, los minutos de cada uno, tus materiales y las partes del cuerpo, o deja que la IA decida.</p>'+
+      '<button type="button" class="btn primary block" data-act="cx-weekly-new">✨ Crear rutina semanal con IA</button>'+
+      (active?'<button type="button" class="btn block" data-act="cx-plan-view" style="margin-top:8px">📅 Ver '+esc(active.title)+'</button>':'')+'</div>';
+    if(S.lastPlan)h+='<details style="margin-bottom:12px"><summary>Plan semanal anterior</summary>'+planResultHtml(S.lastPlan)+'</details>';
+    return h;
+  }
+  return previousWeeklyPlanHtml();
+}
+function previousWeeklyPlanHtml() {
   const c = PLAN_CFG;
   if (window.FitIALib) c.equip = FitIALib.savedEquip() || FitIALib.expandEquip(c.equip);
   let h = '<div class="card"><h3>Plan semanal con IA</h3><p class="small muted">Se adapta a tu objetivo, nivel y equipo. Incluye calentamiento y vuelta a la calma.</p>' +

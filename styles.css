@@ -419,3 +419,35 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 [data-plan-day] .item>.grow{min-width:0}
 body #sheetRoot .sheet-bg.swap-sheet-bg{z-index:72}
 body #sheetRoot .sheet.swap-sheet{z-index:73}
+
+/* FitIA v2.0.2: rutina semanal */
+.wk-modes button{font-size:12px;padding:9px 3px;line-height:1.2}
+.wk-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px}
+.wk-daypick{display:flex;flex-direction:column;align-items:center;gap:2px;border:1px solid var(--line);border-radius:10px;padding:6px 1px;background:var(--card2);cursor:pointer;min-width:0}
+.wk-daypick.on{border-color:var(--acc);background:var(--card)}
+.wk-daypick small{font-size:10px;color:var(--muted)}
+.wk-daypick input,.wk-check input{accent-color:var(--acc);width:18px;height:18px;margin:2px 0}
+.wk-h{margin-top:18px}
+.wk-time{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wk-time label{display:flex;align-items:center;gap:6px}
+.wk-time input{width:82px;text-align:center}
+.wk-dayfocus{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.wk-dayfocus>.small{flex:1;min-width:100px;overflow-wrap:anywhere}
+.wk-check{display:flex;align-items:center;gap:10px;margin-top:10px}
+.wk-extra{margin-top:14px}
+.wk-extra summary{cursor:pointer;padding:4px 0}
+.wk-today{border-color:var(--acc)}
+.wk-day>.between{gap:8px;align-items:flex-start}
+.wk-day>.between>div{min-width:0;overflow-wrap:anywhere}
+.wk-day>.between>button{flex-shrink:0}
+.wk-content{margin-top:10px}
+.wk-block h4{margin:12px 0 6px}
+.wk-ex{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.wk-ex>.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.wk-ex>.grow>span{display:block;font-size:12px;margin-top:3px}
+.wk-ex>.btn{flex-shrink:0}
+.wk-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.wk-actions .btn{flex:1 1 auto}
+.wk-thumbs{display:flex;gap:8px;margin-top:8px;overflow:hidden}
+.wk-bottom{display:grid;gap:8px;margin:12px 0}
+.wk-ex>.grow>b{white-space:normal;overflow-wrap:anywhere;line-height:1.3}
