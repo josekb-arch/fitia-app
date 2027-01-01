@@ -51,14 +51,19 @@ function schedule(date){
    const p=planned(date);
    if(!(rm.skipRest!==false&&p&&p.rest))out.push({id:'train',type:'train',time:rm.entrenar,title:'🏋️ Hora de entrenar',body:p&&!p.rest?'Hoy tienes planeado: '+p.label:'¡Vamos! Abre FitIA y empieza tu rutina'});
  }
- return out.sort((a,b)=>a.time.localeCompare(b.time));
+ (S.supplements||[]).forEach(s=>{
+    if(s.time&&minutes(s.time)>=0&&(s.days||[]).includes(wd)&&date>=(s.created||date))
+      out.push({id:'supp-'+s.id,type:'supplement',supplement:s.id,time:s.time,title:'💊 '+s.name,body:(s.dose?s.dose+' · ':'')+'Registra tu suplemento en FitIA.'});
+  });
+  return out.sort((a,b)=>a.time.localeCompare(b.time));
 }
 function completed(r,date){
  if(r.type==='meal'){
    if(dayFoods(date).some(x=>x.meal===r.meal))return true;
    return C.allPlans().some(p=>p.days.some(d=>d.date===date&&d.meals.some(m=>m.eaten&&C.SLOTS[m.slot]&&C.SLOTS[m.slot].meal===r.meal)));
  }
- if(r.type==='water')return num(S.water[date])>=num(S.waterGoal)&&num(S.waterGoal)>0;
+ if(r.type==='supplement')return !((S.supplements||[]).some(s=>s.id===r.supplement))||!!((S.supplementLog||{})[date]||{})[r.supplement];
+  if(r.type==='water')return num(S.water[date])>=num(S.waterGoal)&&num(S.waterGoal)>0;
  if(r.type==='train')return S.workouts.some(w=>w.d===date);
  return false;
 }
@@ -110,7 +115,7 @@ function showNext(){
  $('#frBanner')?.remove();
  const r=queue.shift();if(!r)return;
  const el=document.createElement('div');el.id='frBanner';el.setAttribute('role','status');
- el.innerHTML='<b>'+esc(r.title)+'</b><div class="small" style="margin:4px 0 8px">'+esc(r.body)+'</div><div class="fm-actions" style="margin:0"><button class="btn sm primary" data-fr="go">'+(r.type==='water'?'＋ 250 ml':r.type==='train'?'Ir a rutinas':'Ir a comida')+'</button><button class="btn sm" data-fr="later">En 10 min</button><button class="btn sm ghost" data-fr="close">Cerrar</button></div>';
+ el.innerHTML='<b>'+esc(r.title)+'</b><div class="small" style="margin:4px 0 8px">'+esc(r.body)+'</div><div class="fm-actions" style="margin:0"><button class="btn sm primary" data-fr="go">'+(r.type==='supplement'?'Ver suplementos':r.type==='water'?'＋ 250 ml':r.type==='train'?'Ir a rutinas':'Ir a comida')+'</button><button class="btn sm" data-fr="later">En 10 min</button><button class="btn sm ghost" data-fr="close">Cerrar</button></div>';
  document.body.appendChild(el);
  let timer=setTimeout(()=>{el.remove();showNext();},20000);
  el.onclick=ev=>{
@@ -121,6 +126,7 @@ function showNext(){
      S.reminderSnooze.push({at:Date.now()+10*60000,date:dkey(),r});save();toast('Te lo recordaré en 10 minutos');
    }else if(b.dataset.fr==='go'){
      if(r.type==='water'){S.water[dkey()]=num(S.water[dkey()])+250;save();render();toast('＋250 ml de agua');}
+     else if(r.type==='supplement'){closeAllSheets();if(window.FitIASupplements)FitIASupplements.open();}
      else{closeAllSheets();go(r.type==='train'?'rutinas':'comida');}
    }
    showNext();
@@ -144,6 +150,7 @@ function calendar(){
      // Calendar events are recurring, so combine weekly occurrences.
      let days=rm.dias.slice();
      if(r.type==='train')days=days.filter(d=>rm.trainDays.includes(d));
+     if(r.type==='supplement'){const s=(S.supplements||[]).find(x=>x.id===r.supplement);days=s?days.filter(d=>s.days.includes(d)):[];}
      if(r.type==='train'&&rm.skipRest!==false&&planned(today)){
        // Use the selected weekly training days; planned rest may change in future weeks.
        days=days.filter(d=>rm.trainDays.includes(d));
@@ -167,7 +174,7 @@ function calendar(){
     'DTSTART:'+date.replace(/-/g,'')+'T'+r.time.replace(':','')+'00','DURATION:PT10M',
     'RRULE:FREQ=WEEKLY;BYDAY='+r.days.map(d=>by[d]).join(','),
     'SUMMARY:'+icsEscape('FitIA · '+title),
-    'DESCRIPTION:'+icsEscape(r.type==='water'?'Toma un vaso de agua.':r.type==='train'?'Hora de entrenar con FitIA.':'Registra tu comida en FitIA.'),
+    'DESCRIPTION:'+icsEscape(r.type==='water'?'Toma un vaso de agua.':r.type==='train'?'Hora de entrenar con FitIA.':r.type==='supplement'?'Registra tu suplemento en FitIA.':'Registra tu comida en FitIA.'),
     'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEscape(title),'TRIGGER:PT0M','END:VALARM','END:VEVENT');
  }
  lines.push('END:VCALENDAR');

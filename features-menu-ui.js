@@ -440,7 +440,7 @@ function openMenu(kind='semana'){
 }
 function hub(){
  const items=[['craving','😋','Tengo antojo de…','Versión fit de lo que quieras comer'],['pick','🍴','¿Qué pido aquí?','Las 3 mejores opciones de un restaurante'],['week','🗓️','Mi menú semanal','Planea tus comidas y lista de compras'],...(C.hubItems||[])];
- const groups=[['Entrenamiento y progreso',['chat','strength','boxing','body','rest','report']],['Alimentación',['week','craving','pick','nearby']],['Recuperación',['sleep','deload']],['Organización',['reminders']]];
+ const groups=[['Entrenamiento y progreso',['chat','strength','boxing','body','rest','report']],['Alimentación',['week','craving','pick','nearby']],['Recuperación',['sleep','deload']],['Organización',['reminders','supplements']]];
  return '<h1>Coach 🧠</h1><p class="sub">Tus herramientas para comer, entrenar y mejorar.</p>'+groups.map(([title,keys])=>{
  const xs=keys.map(k=>items.find(x=>x[0]===k)).filter(Boolean);
  return xs.length?'<h2 class="fm-hub-title">'+title+'</h2><div class="fm-hub">'+xs.map(([a,e,t,d])=>'<button type="button" class="card fm-hub-item" data-fm="'+a+'"><span aria-hidden="true">'+e+'</span><b>'+esc(t)+'</b><small>'+esc(d)+'</small></button>').join('')+'</div>':'';
