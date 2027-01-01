@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '1.9.7';
+const APP_VERSION = '1.9.8';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -376,7 +376,7 @@ function viewHoy() {
   h += '<button class="btn block" data-act="free-workout" style="margin-top:8px">📝 Registrar entreno libre</button>';
   h += '<button class="btn block" data-act="describe-workout" style="margin-top:8px">✍️ Describe tu entreno</button>';
   h += '</div>';
-  h += '<div class="grid2"><div class="card tight"><div class="between"><h3>😴 Sueño</h3></div><div style="font-size:22px;font-weight:800;margin:6px 0">' + (S.sleep[d] ? S.sleep[d] + ' h' : '—') + '</div><button class="btn sm block" data-act="log-sleep">Registrar</button></div><div class="card tight"><div class="between"><h3>👟 Pasos</h3></div><div style="font-size:22px;font-weight:800;margin:6px 0">' + (S.steps[d] ? num(S.steps[d]).toLocaleString('es-MX') : '—') + '</div><div class="small muted" style="margin-bottom:6px">Meta: ' + num(S.stepGoal, 8000).toLocaleString('es-MX') + '</div><div class="row" style="gap:4px"><button class="btn sm block" data-act="log-steps">Registrar</button><button class="btn sm ghost" data-act="open-step-goal">🎯</button></div></div></div>';
+  h += '<div class="grid2"><div class="card tight"><div class="between"><h3>😴 Sueño</h3></div><div style="font-size:22px;font-weight:800;margin:6px 0">' + (S.sleep[d] ? S.sleep[d] + ' h' : '—') + '</div><button class="btn sm block" data-act="log-sleep">Registrar</button></div><div class="card tight"><div class="between"><h3>👟 Pasos</h3></div><div style="font-size:22px;font-weight:800;margin:6px 0">' + (S.steps[d] ? num(S.steps[d]).toLocaleString('es-MX') : '—') + '</div><div class="small muted" style="margin-bottom:6px">Meta: ' + num(S.stepGoal, 8000).toLocaleString('es-MX') + '</div><div class="row" style="gap:4px"><button class="btn sm block" data-act="log-steps">Registrar</button><button class="btn sm ghost" data-act="open-step-goal">🎯</button></div><button class="btn sm block" style="margin-top:6px" data-fi-steps>🍎 Sincronizar pasos</button></div></div>';
   h += '<div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap"><button class="btn sm" data-act="open-mood">🧠 Diario ánimo</button><button class="btn sm" data-act="open-challenges30">🎯 Retos</button><button class="btn sm" data-act="open-friends">🤝 Amigos</button><button class="btn sm" data-act="open-recipes">🥑 Recetas fit</button><button class="btn sm" data-act="open-shopping">🛒 Súper</button><button class="btn sm" data-act="open-time-favs">⭐ Por horario</button><button class="btn sm" data-act="open-meal-planner">🗓️ Plan semanal</button></div>';
   h += weeklySummaryCard();
   return h;
@@ -1704,7 +1704,7 @@ function libraryHtml() {
 function libList() {
   const q = norm(LIB_Q);
   const list = EXERCISES.filter(e => (LIB_MUSCLE === 'Todos' || e.m === LIB_MUSCLE) && (!q || norm(e.n).includes(q) || norm(e.e).includes(q)));
-  return list.length ? list.map(e => '<div class="item" data-act="ex-detail" data-n="' + esc(e.n) + '"><div class="ico">' + e.i + '</div><div class="grow"><b>' + esc(e.n) + '</b><span>' + e.m + ' · ' + e.e + '</span></div><span class="muted">›</span></div>').join('') : '<div class="empty">Sin resultados</div>';
+  return list.length ? list.map(e => '<div class="item" data-act="ex-detail" data-n="' + esc(e.n) + '">' + (window.FitIAImages ? FitIAImages.html(e, 'sm') : '<div class="ico">' + e.i + '</div>') + '<div class="grow"><b>' + esc(e.n) + '</b><span>' + e.m + ' · ' + e.e + '</span></div><span class="muted">›</span></div>').join('') : '<div class="empty">Sin resultados</div>';
 }
 function historyHtml() {
   const ws = S.workouts.slice().sort((a, b) => (b.d + (b.t || '')).localeCompare(a.d + (a.t || '')));
@@ -2824,7 +2824,7 @@ function cuerpoHtml() {
   let h = '<div class="card"><div class="between"><h3>📏 Medidas corporales</h3><button class="btn primary sm" data-act="log-measure">＋ Registrar</button></div><div class="chips" style="margin-top:8px">' + MEASURES.map(([k, l]) => '<button class="chip ' + (MEASURE === k ? 'on' : '') + '" data-act="measure-sel" data-k="' + k + '">' + l + '</button>').join('') + '</div>' + lineChart(pts, { color: 'var(--blue)' }) + '</div>';
   const ds = weekDays();
   h += '<div class="card"><div class="between"><h3>😴 Sueño (horas)</h3><button class="btn sm" data-act="log-sleep">Registrar</button></div>' + barChart(ds.map(d => ({ v: num(S.sleep[d]), l: DAYS_ES[parseD(d).getDay()].slice(0, 2) })), { color: 'var(--purple)', goal: 8 }) + '<div class="small muted">Para tu edad se recomiendan entre 8 y 10 horas.</div></div>';
-  h += '<div class="card"><div class="between"><h3>👟 Pasos</h3><button class="btn sm" data-act="log-steps">Registrar</button></div>' + barChart(ds.map(d => ({ v: num(S.steps[d]), l: DAYS_ES[parseD(d).getDay()].slice(0, 2) })), { color: 'var(--cyan)', goal: 8000 }) + '</div>';
+  h += '<div class="card"><div class="between"><h3>👟 Pasos</h3><button class="btn sm" data-act="log-steps">Registrar</button></div>' + barChart(ds.map(d => ({ v: num(S.steps[d]), l: DAYS_ES[parseD(d).getDay()].slice(0, 2) })), { color: 'var(--cyan)', goal: 8000 }) + '<button class="btn sm block" style="margin-top:8px" data-fi-steps>🍎 Sincronizar pasos con Apple Salud</button></div>';
   h += '<div class="card"><h3>💧 Agua</h3>' + barChart(ds.map(d => ({ v: num(S.water[d]), l: DAYS_ES[parseD(d).getDay()].slice(0, 2) })), { color: 'var(--blue)', goal: S.waterGoal }) + '</div>';
   return h;
 }
@@ -3718,7 +3718,7 @@ function quickRoutineSheet() {
           const bs=FitIABlocks.blocks(r),bi=bs.findIndex(b=>b.entries.some(x=>x.e===e));
           if(bi>=0)blockHead='<h3 class="cx-block" data-mb="'+bi+'">'+esc((bi+1)+'. '+bs[bi].title)+' · '+esc(fmtDur(bs[bi].sec))+'</h3>';
         }
-        return blockHead+'<div class="card tight qr-ex" data-q="'+i+'"><div class="between"><b>'+(i+1)+'. '+esc(e.name)+'</b><div class="row" style="gap:4px">'+
+        return blockHead+'<div class="card tight qr-ex" data-q="'+i+'"><div class="between"><b class="fi-title">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+(i+1)+'. '+esc(e.name)+'</b><div class="row" style="gap:4px">'+
           '<button class="icon-btn" data-qact="up" aria-label="Subir" '+(i===0?'disabled':'')+'>↑</button><button class="icon-btn" data-qact="down" aria-label="Bajar" '+(i===r.exercises.length-1?'disabled':'')+'>↓</button><button class="icon-btn" data-qact="swap" aria-label="Cambiar ejercicio">↻</button><button class="icon-btn" data-qact="remove" aria-label="Quitar">✕</button></div></div>'+
           '<div class="log-grid">'+lf(e.type==='rounds'?'Rounds':'Series','sets',e.sets,'number','min="1" max="100" step="1"')+
           (timed?lf(e.type==='rounds'?'Segundos por round':'Segundos por serie','time',e.time,'number','min="1"'):e.type==='distance'?lf('Distancia (m)','dist',e.dist,'number'):lf('Repeticiones','reps',e.reps,'text'))+

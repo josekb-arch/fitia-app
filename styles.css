@@ -358,3 +358,18 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 .cc-plan-row{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px;font-size:13px;line-height:1.5}
 .cc-plan-row span{display:block;color:var(--muted)}
 #ccForm input[type=date],#ccaForm input[type=date]{min-width:0;padding-left:8px;padding-right:6px}
+
+/* v1.9.8: imágenes de ejercicios */
+.fi-img{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;overflow:hidden;border-radius:10px;background:rgba(127,140,127,.16);vertical-align:middle;margin-right:10px}
+.fi-img.fi-sm{width:52px;height:52px;font-size:24px}
+.fi-img.fi-lg,.fi-img.fi-guide{display:flex;width:100%;height:230px;margin:0 auto 10px;font-size:64px;border-radius:14px}
+.fi-img.fi-guide{height:180px;margin-top:12px}
+.fi-img img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff}
+.fi-fallback{display:flex;align-items:center;justify-content:center;width:100%;height:100%;line-height:1}
+.fi-title{display:flex;align-items:center;min-width:0;flex:1;text-align:left;gap:0}
+.fi-title .fi-img{margin-right:10px}
+.fi-detail{margin:0 0 12px;text-align:center}
+.fi-detail figcaption{margin-top:-4px}
+.fi-list{padding-left:22px;margin:10px 0;line-height:1.55}
+.fi-list li{margin-bottom:10px}
+.fi-code{display:inline-block;max-width:100%;overflow-wrap:anywhere;word-break:break-word;padding:2px 5px;border-radius:5px;background:rgba(127,140,127,.18);font-size:12px}

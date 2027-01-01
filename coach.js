@@ -1853,7 +1853,7 @@ function mbRender(r,editable) {
   return mbBlocks(r).map((b,bi)=>{
     const list=b.entries.map(x=>x.e);
     const head=esc((bi+1)+'. '+b.title)+' · '+esc(mbDur(b.sec));
-    if(b.part==='warm'||b.part==='cool')return '<div class="card tight cx-phase cx-multi" data-mb="'+bi+'"><b>'+head+'</b><div class="list" style="margin-top:6px">'+list.map(e=>'<div class="item"><div class="grow"><b>'+esc(e.name)+'</b><span>'+fmtDur(cxExSec(e))+'</span></div></div>').join('')+'</div></div>';
+    if(b.part==='warm'||b.part==='cool')return '<div class="card tight cx-phase cx-multi" data-mb="'+bi+'"><b>'+head+'</b><div class="list" style="margin-top:6px">'+list.map(e=>'<div class="item">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+fmtDur(cxExSec(e))+'</span></div></div>').join('')+'</div></div>';
     return '<section class="cx-multi" data-mb="'+bi+'"><h3 class="cx-block">'+head+'</h3>'+b.entries.map(x=>cxExCard(x.e,x.i,x.part,editable)).join('')+'</section>';
   }).join('');
 }
@@ -1906,7 +1906,7 @@ function mbPlanDayHtml(d) {
   const r=d.rutina,blocks=mbBlocks(r);
   return '<details class="card" style="padding:12px"><summary style="cursor:pointer"><b>'+esc(d.nombre)+'</b><div class="small muted">'+blocks.length+' bloques · '+esc(mbDur(cxSessionSeconds(r)))+'</div></summary>'+
     blocks.map((b,i)=>'<div style="margin-top:12px"><b>'+esc((i+1)+'. '+b.title)+' · '+esc(mbDur(b.sec))+'</b><div class="list">'+
-      b.entries.map(({e})=>'<div class="item"><div class="grow"><b>'+esc(e.name)+'</b><span>'+cxPresc(e)+(e.rest?' · descanso '+esc(fmtDur(e.rest)):'')+'</span></div></div>').join('')+
+      b.entries.map(({e})=>'<div class="item">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+cxPresc(e)+(e.rest?' · descanso '+esc(fmtDur(e.rest)):'')+'</span></div></div>').join('')+
       '</div></div>').join('')+'</details>';
 }
 function mbPlanCfg(c,i) {
@@ -2239,7 +2239,7 @@ function cxExCard(e, i, block, editable) {
   if (e.transition != null) meta.push('Total ~' + fmtDur(cxExSec(e)) + ' (incluye ' + fmtDur(e.transition) + ' de transición)');
   if (e.group) meta.unshift(esc(e.group));
   const lib = exByName(e.name);
-  return '<div class="card tight qr-ex cx-ex" data-cx="' + i + '" data-block="' + block + '"><div class="between"><b>' + (i + 1) + '. ' + (lib ? lib.i + ' ' : '') + esc(e.name) + '</b>' +
+  return '<div class="card tight qr-ex cx-ex" data-cx="' + i + '" data-block="' + block + '"><div class="between"><b class="fi-title">' + (window.FitIAImages ? FitIAImages.html(e.name, 'sm') : '') + '<span>' + (i + 1) + '. ' + (!window.FitIAImages && lib ? lib.i + ' ' : '') + esc(e.name) + '</span></b>' +
     (editable ? '<div class="row" style="gap:4px"><button type="button" class="btn sm" data-cxact="swap" aria-label="Cambiar ejercicio">↻ Cambiar</button><button type="button" class="icon-btn" data-cxact="remove" aria-label="Quitar">✕</button></div>' : '') + '</div>' +
     '<div class="cx-presc">' + cxPresc(e) + '</div>' + (meta.length ? '<div class="small muted">' + meta.join(' · ') + '</div>' : '') +
     (e.combos && e.combos.length ? '<div class="cx-combos"><b>Combos:</b> ' + e.combos.map(c => '<span class="tag">' + esc(Array.isArray(c) ? cxComboText(c) : c) + '</span>').join(' ') + '</div>' : '') +
@@ -2252,7 +2252,7 @@ function cxExCard(e, i, block, editable) {
 }
 function cxPhaseCard(title, list, min) {
   if (!list || !list.length) return '';
-  return '<div class="card tight cx-phase"><b>' + title + ' · ' + min + ' min</b><div class="list" style="margin-top:6px">' + list.map(e => '<div class="item"><div class="grow"><b>' + esc(e.name) + '</b><span>' + (e.sets > 1 ? e.sets + ' × ' : '') + fmtDur(e.time) + (e.notes ? ' · ' + esc(e.notes) : '') + '</span></div></div>').join('') + '</div></div>';
+  return '<div class="card tight cx-phase"><b>' + title + ' · ' + min + ' min</b><div class="list" style="margin-top:6px">' + list.map(e => '<div class="item">' + (window.FitIAImages ? FitIAImages.html(e.name, 'sm') : '') + '<div class="grow"><b>' + esc(e.name) + '</b><span>' + (e.sets > 1 ? e.sets + ' × ' : '') + fmtDur(e.time) + (e.notes ? ' · ' + esc(e.notes) : '') + '</span></div></div>').join('') + '</div></div>';
 }
 function cxWalkSummary(r) {
   const walks = (r.exercises || []).concat(r.finisherItems || []).filter(e => /camin|senderismo|marcha|trotar/i.test(e.name));
@@ -2668,7 +2668,7 @@ function cxOpenGuide() {
       '<div class="small muted" style="margin:8px 0 18px">' + esc(t.name) + ' · quedan ' + fmtT(remaining) + '</div>' +
       '<div class="bar"><i style="width:' + Math.round((g.steps.length ? g.idx / g.steps.length : 1) * 100) + '%;background:var(--acc)"></i></div>' +
       (st ? '<div class="card" style="text-align:center;margin-top:18px"><div class="small muted">' + esc(st.phase) + (st.group ? ' · ' + esc(st.group) : '') + '</div>' +
-        '<div class="phase" style="margin-top:16px">' + esc(st.kind) + '</div><h2>' + esc(st.name) + '</h2>' +
+        '<div class="phase" style="margin-top:16px">' + esc(st.kind) + '</div>' + (window.FitIAImages && st.name ? FitIAImages.html(st.name, 'guide') : '') + '<h2>' + esc(st.name) + '</h2>' +
         (st.detail ? '<div class="small">' + esc(st.detail) + '</div>' : '') +
         '<div class="bigtime" id="cgTime" style="margin:22px 0">' + fmtT(Math.ceil(g.leftMs / 1000)) + '</div>' +
         (st.notes ? '<p class="small muted">' + esc(st.notes) + '</p>' : '') + '</div>' +

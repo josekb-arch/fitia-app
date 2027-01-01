@@ -195,7 +195,8 @@ function openStepGoal() {
         '<div class="chips" style="margin-bottom:8px">' + [6000, 8000, 10000, 12000].map(g => '<button class="chip ' + (goal === g ? 'on' : '') + '" data-sgg="' + g + '">' + g.toLocaleString('es-MX') + '</button>').join('') + '</div>' +
         '<div class="row" style="gap:6px"><input class="inp" id="sgCustom" type="number" min="1000" max="30000" value="' + goal + '"><button class="btn sm primary" id="sgSave">Guardar</button></div>' +
       '</div>' +
-      '<div class="card tight"><b>Últimos 7 días</b>' + barChart(pts, { color: 'var(--acc)', target: goal }) + '</div>';
+      '<div class="card tight"><b>Últimos 7 días</b>' + barChart(pts, { color: 'var(--acc)', target: goal }) + '</div>' +
+      '<button class="btn block" style="margin-top:10px" data-fi-steps>🍎 Sincronizar pasos con Apple Salud</button>';
 
     $('#sgAdd1', sh.el).onclick = () => { S.steps[d] = cur + 1000; save(); render(); draw(); };
     $('#sgAdd2', sh.el).onclick = () => { S.steps[d] = cur + 2500; save(); render(); draw(); };

@@ -234,7 +234,7 @@ function libResultsHtml() {
   const list = libFiltered();
   const shown = list.slice(0, LIBF.limit);
   let h = '<div class="small muted" style="margin:6px 0" id="xlLibCount">' + list.length.toLocaleString('es-MX') + ' ejercicio' + (list.length === 1 ? '' : 's') + (XL.loaded ? '' : ' · cargando biblioteca ampliada…') + '</div>';
-  h += '<div class="card list" id="liblist">' + (shown.length ? shown.map(e => '<div class="item" data-act="ex-detail" data-n="' + esc(e.n) + '"><div class="ico">' + e.i + '</div><div class="grow"><b>' + esc(e.n) + '</b><span>' + esc(e.m) + ' · ' + esc(e.e) + (e.xl ? ' · ' + esc(e.lvl) : '') + '</span></div><span class="muted">›</span></div>').join('') : '<div class="empty">Sin resultados</div>') + '</div>';
+  h += '<div class="card list" id="liblist">' + (shown.length ? shown.map(e => '<div class="item" data-act="ex-detail" data-n="' + esc(e.n) + '">' + (window.FitIAImages ? FitIAImages.html(e, 'sm') : '<div class="ico">' + e.i + '</div>') + '<div class="grow"><b>' + esc(e.n) + '</b><span>' + esc(e.m) + ' · ' + esc(e.e) + (e.xl ? ' · ' + esc(e.lvl) : '') + '</span></div><span class="muted">›</span></div>').join('') : '<div class="empty">Sin resultados</div>') + '</div>';
   if (list.length > shown.length) h += '<button class="btn block" id="xlLibMore" style="margin-top:8px">Ver más (' + (list.length - shown.length).toLocaleString('es-MX') + ' restantes)</button>';
   return h;
 }
