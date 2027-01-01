@@ -373,3 +373,31 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 .fi-list{padding-left:22px;margin:10px 0;line-height:1.55}
 .fi-list li{margin-bottom:10px}
 .fi-code{display:inline-block;max-width:100%;overflow-wrap:anywhere;word-break:break-word;padding:2px 5px;border-radius:5px;background:rgba(127,140,127,.18);font-size:12px}
+
+/* v1.9.9: superposición única por ejercicio */
+.fi-img.fi-sm{width:88px;height:100px}
+.fi-img.fi-sm img{inset:0 0 30px 0;height:70px}
+.fi-img.fi-lg img,.fi-img.fi-guide img{inset:0 0 58px 0;height:calc(100% - 58px)}
+.fi-img.fi-lg{height:280px}
+.fi-img.fi-guide{height:220px}
+.fi-overlay{position:absolute;inset:0;pointer-events:none;color:#fff;font-size:10px;line-height:1.1;font-weight:600;text-align:left}
+.fi-eq{position:absolute;top:3px;left:3px;display:flex;align-items:center;gap:4px;background:rgba(15,31,27,.88);border-radius:6px;padding:2px;max-width:70%}
+.fi-eq svg{width:15px;height:15px;flex:none}
+.fi-muscle{position:absolute;right:2px;top:2px;display:flex;align-items:center;gap:3px;background:rgba(15,31,27,.85);border-radius:6px;padding:2px}
+.fi-body{display:block;width:17px;height:29px}
+.fi-variant{position:absolute;left:0;right:0;bottom:13px;height:18px;padding:1px 3px;background:#14251f;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:7.5px;line-height:8px;overflow-wrap:anywhere}
+.fi-meta{position:absolute;left:0;right:0;bottom:0;height:13px;display:flex;align-items:center;justify-content:space-between;gap:2px;padding:0 3px;background:#0c1915;font-size:7px;white-space:nowrap}
+.fi-level{color:#8ee6a8}.fi-level-intermedio .fi-level{color:#ffd166}.fi-level-avanzado .fi-level{color:#ff9b85}
+.fi-number{color:#dce5e1;font-variant-numeric:tabular-nums}
+.fi-eq-name,.fi-muscle-name{display:none}
+.fi-sm .fi-number{font-size:7px}
+.fi-lg .fi-eq,.fi-guide .fi-eq,.fi-lg .fi-muscle,.fi-guide .fi-muscle{top:8px;padding:5px 7px;border-radius:9px;font-size:12px}
+.fi-lg .fi-eq,.fi-guide .fi-eq{left:8px}
+.fi-lg .fi-muscle,.fi-guide .fi-muscle{right:8px}
+.fi-lg .fi-eq-name,.fi-guide .fi-eq-name,.fi-lg .fi-muscle-name,.fi-guide .fi-muscle-name{display:inline}
+.fi-lg .fi-eq svg,.fi-guide .fi-eq svg{width:23px;height:23px}
+.fi-lg .fi-body,.fi-guide .fi-body{width:29px;height:49px}
+.fi-lg .fi-variant,.fi-guide .fi-variant{bottom:21px;height:37px;padding:4px 9px;font-size:12px;line-height:15px;-webkit-line-clamp:2}
+.fi-lg .fi-meta,.fi-guide .fi-meta{height:21px;padding:0 9px;font-size:11px}
+.fi-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+@media(max-width:350px){.fi-img.fi-sm{width:76px}.fi-sm .fi-variant{font-size:7px}}

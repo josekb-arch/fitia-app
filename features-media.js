@@ -1,4 +1,4 @@
-/* FitIA v1.9.8 · Imágenes de ejercicios y sincronización de pasos */
+/* FitIA v1.9.9 · Imágenes de ejercicios y sincronización de pasos */
 (function () {
 'use strict';
 
@@ -7,9 +7,12 @@ const map = window.FITIA_IMAGE_MAP || { ids: [], original: {}, base: {}, exact: 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
 const cache = new Map();
 let rules = null;
-const ICONS = { Pecho:'🏋️', Espalda:'🏋️', Hombros:'🏋️', Piernas:'🦵', Glúteos:'🦵', Brazos:'💪', Core:'🎯', Boxeo:'🥊', Cardio:'🏃', Calistenia:'🤸', Movilidad:'🧘' };
 
 function imageId(name) {
+  const e0 = name && typeof name === 'object' ? name : exByName(name);
+  return resolveImage(name) || backupImage(e0, e0 ? e0.n : String(name || ''));
+}
+function resolveImage(name) {
   const e = name && typeof name === 'object' ? name : exByName(name);
   const n = e ? e.n : String(name || '');
   let i;
@@ -48,20 +51,200 @@ function imageId(name) {
   return found;
 }
 
+
+/* ---------- composición única por ejercicio ---------- */
+const EQ_INFO = {
+ mancuernas:['Mancuernas','M7 7v10M17 7v10M4 9v6M20 9v6M7 12h10'],
+ barra:['Barra','M2 12h20M5 6v12M8 8v8M19 6v12M16 8v8'],
+ kettlebell:['Kettlebell','M9 10V7a3 3 0 0 1 6 0v3M8 11a6 6 0 1 0 8 0H8z'],
+ banda:['Banda','M4 8c4-7 5 15 9 7s5-9 7-3M4 13c4-7 5 15 9 7s5-9 7-3'],
+ banca:['Banco','M3 10h18v4H3zM6 14v6M18 14v6M6 10V6'],
+ maquina:['Máquina','M5 3h14v18H5zM8 8h8M8 12h8M8 16h8M12 3v18'],
+ polea:['Polea','M5 21V3h13M12 3v3M12 6a3 3 0 1 0 .1 0M12 12v6M8 18h8'],
+ trx:['TRX','M12 3L6 15M12 3l6 12M6 15a3 3 0 1 0 .1 0M18 15a3 3 0 1 0 .1 0'],
+ balon:['Balón','M12 3a9 9 0 1 0 .1 0M4 8c5 2 11 2 16 0M4 16c5-2 11-2 16 0'],
+ disco:['Disco','M12 3a9 9 0 1 0 .1 0M12 10a2 2 0 1 0 .1 0'],
+ step:['Step','M3 15l4-6h14v11H3zM7 9v11M3 15h4'],
+ dominadas:['Dominadas','M3 5h18M5 3v18M19 3v18'],
+ rodillo:['Rodillo','M9 4h6v16H9zM2 12h7M15 12h7'],
+ foam:['Foam roller','M6 7h12a3 5 0 0 1 0 10H6a3 5 0 0 1 0-10M18 7a3 5 0 0 0 0 10'],
+ costal:['Costal','M12 2v4M8 6h8v15H8zM8 10h8M8 17h8'],
+ guantes:['Guantes','M7 15C3 12 4 4 10 3h4c5 0 6 4 5 8-1 3-3 4-3 4v5H8v-5zM8 11h7'],
+ manoplas:['Manoplas','M7 3c-5 0-5 18 0 18h2c5 0 5-18-2-18H7zM15 3c-4 0-4 18 0 18h2c5 0 5-18-2-18h-2z'],
+ cuerda:['Cuerda','M5 20V15C5 1 19 1 19 15v5M3 16h4v5H3zM17 16h4v5h-4z'],
+ caminadora:['Caminadora','M3 19h17M18 19l2-14h-6M5 15l4-3 3 2'],
+ bici:['Bicicleta','M5 12a4 4 0 1 0 .1 0M19 12a4 4 0 1 0 .1 0M5 16l4-9 5 9H5M9 7h7l3 9M7 6h4'],
+ eliptica:['Elíptica','M4 20h16M7 20l3-13M16 20l-3-13M8 4l2 3 5-3M6 15h13'],
+ remo:['Máquina de remo','M2 18h20M5 18l3-8a4 4 0 1 0 3 8M10 14h8M14 11v4'],
+ escaladora:['Escaladora','M3 20h5v-5h5v-5h5V5h3M3 21h18'],
+ alberca:['Agua','M2 10c3-3 5 3 8 0s5 3 8 0 3 0 4-1M2 17c3-3 5 3 8 0s5 3 8 0 3 0 4-1'],
+ cuerpo:['Peso corporal','M12 3a2 2 0 1 0 .1 0M12 8v7M5 9l7 2 7-4M8 21l4-6 4 6']
+};
+const EQ_DETECT = [
+ ['caminadora',/caminadora|cinta de correr/],['mancuernas',/mancuerna/],['kettlebell',/kettlebell|pesa rusa/],
+ ['trx',/\btrx\b|suspension|anillas/],['banda',/\bbandas?\b|liga/],['polea',/polea|cable/],
+ ['costal',/costal|saco de boxeo/],['manoplas',/manopla/],['guantes',/guante/],
+ ['foam',/foam|rodillo de espuma/],['rodillo',/rueda abdominal|rodillo de abdomen/],
+ ['balon',/balon|fitball/],['disco',/\bdisco\b|placa/],['cuerda',/cuerda|comba/],
+ ['bici',/bicicleta|ciclismo|spinning|\bbici\b/],['eliptica',/eliptica/],
+ ['escaladora',/escaladora/],['maquina',/maquina|smith|multipower|prensa/],
+ ['dominadas',/dominadas|colgad/],['barra',/\bbarra\b|landmine/],
+ ['step',/\bstep\b|cajon/],['banca',/banco|banca/],['alberca',/alberca|natacion|nadar|aqua/]
+];
+const MUSCLES_SVG = {
+ 'Pecho':[[12,15,7.5,6],[20.5,15,7.5,6]],
+ 'Espalda':[[12,15,16,16]],
+ 'Hombros':[[9,14,5.5,6],[25.5,14,5.5,6]],
+ 'Piernas':[[12,39,7,16],[21,39,7,16]],
+ 'Glúteos':[[13,33,14,7]],
+ 'Brazos':[[6,21,6,12],[28,21,6,12]],
+ 'Core':[[15,22,10,12]],
+ 'Boxeo':[[6,14,8,18],[26,14,8,18],[15,22,10,12]],
+ 'Cardio':[[12,35,7,27],[21,35,7,27],[15,17,10,9]],
+ 'Calistenia':[[11,15,18,20],[6,20,6,12],[28,20,6,12]],
+ 'Movilidad':[[5,14,30,48]],
+ 'Aire libre y deportes':[[5,14,30,48]]
+};
+let clipSeq=0;
+const bodyCache=new Map();
+function bodySVG(m){
+ if(bodyCache.has(m))return bodyCache.get(m);
+ const zones=MUSCLES_SVG[m]||MUSCLES_SVG['Calistenia'];
+ // La silueta se dibuja por partes, sin identificadores que puedan repetirse.
+ const part=(muscle,shape)=>'<g fill="'+(muscle===m?'#ffb020':'#e8eeeb')+'">'+shape+'</g>';
+ const pair=(muscle)=>m===muscle||(['Calistenia'].includes(m)&&['Pecho','Brazos','Hombros','Core'].includes(muscle))||(m==='Boxeo'&&['Brazos','Hombros','Core'].includes(muscle))||(m==='Cardio'&&muscle==='Piernas')||['Movilidad','Aire libre y deportes'].includes(m);
+ const f=muscle=>pair(muscle)?'#ffb020':'#e8eeeb';
+ const upper=m==='Espalda'?'#ffb020':f('Pecho');
+ const out='<svg class="fi-body" viewBox="0 0 40 72" aria-hidden="true">'+
+ '<circle cx="20" cy="7" r="5" fill="#e8eeeb"/>'+
+ '<path d="M10 14Q4 15 4 23L2 37l5 1 4-15zM30 14q6 1 6 9l2 14-5 1-4-15z" fill="'+f('Brazos')+'"/>'+
+ '<path d="M10 14h6v7H9zM24 14h6l1 7h-7z" fill="'+f('Hombros')+'"/>'+
+ '<path d="M15 13h10l1 9H14z" fill="'+upper+'"/>'+
+ '<path d="M11 21h8v0h2h8l-2 13H13z" fill="'+f('Core')+'"/>'+
+ '<path d="M13 35h14l-1 6h-5l-1-3-1 3h-5z" fill="'+f('Glúteos')+'"/>'+
+ '<path d="M13 42h6l-1 28h-5zM21 42h6l0 28h-5z" fill="'+f('Piernas')+'"/>'+
+ '</svg>';
+ void zones;void part;void clipSeq;
+ bodyCache.set(m,out);return out;
+}
+// Expandir la zona superior para que pecho y espalda se distingan claramente.
+function muscleSVG(m){
+ const base=bodySVG(m);
+ if(m!=='Pecho'&&m!=='Espalda'&&m!=='Calistenia')return base;
+ return base.replace('</svg>','<path d="M14 14h5.5v6H12zM20.5 14H26l2 6h-7.5z" fill="#ffb020"/>'+(m==='Espalda'?'<path d="M12 21h16l-3 9H15z" fill="#ffb020"/>':'')+'</svg>');
+}
+
+const FEATURES=[
+ [/agarre prono|prono/,'Agarre prono'],[/agarre supino|supino/,'Agarre supino'],[/agarre neutro/,'Agarre neutro'],
+ [/agarre cerrado|cerrad[oa]s|diamante/,'Agarre cerrado'],[/agarre (abierto|amplio|ancho)/,'Agarre amplio'],[/agarre invertido/,'Agarre invertido'],
+ [/sumo/,'Postura sumo'],[/pies (juntos|cerrados)/,'Pies juntos'],[/pies (separados|abiertos)|postura amplia/,'Postura amplia'],
+ [/a una mano|a un brazo|un brazo|una mano/,'Un brazo'],[/a una pierna|una pierna|unilateral/,'Una pierna'],
+ [/altern/,'Alterno'],[/descanso.pausa/,'Descanso-pausa'],[/pausa|isometric|sostenid/,'Pausa'],
+ [/4 segundos/,'Bajada 4 s'],[/3 segundos/,'Bajada 3 s'],[/lent[oa]/,'Ritmo lento'],[/explosi|plio/,'Explosivo'],
+ [/inclin/,'Inclinado'],[/declin/,'Declinado'],[/sentad[oa]s?\b.*sentad[oa]s?\b|(en posicion |con posicion )?sentad[oa]s?\b/,'Sentado'],
+ [/tumbad|acostad|boca arriba|boca abajo/,'Acostado'],[/\bde pie\b/,'De pie'],[/rodillas apoyadas|de rodillas|arrodill/,'De rodillas']
+];
+function shortText(s,max){
+ s=String(s||'').trim();
+ if(s.length<=max)return s;
+ const cut=s.slice(0,max-1);const sp=cut.lastIndexOf(' ');
+ return (sp>max*.55?cut.slice(0,sp):cut).replace(/[\s,;:(-]+$/,'')+'…';
+}
+const serial=new Map();let serialCount=0;
+function serialOf(e,n){
+ const canonical=e||exByName(n);
+ if(serialCount>EXERCISES.length){serial.clear();serialCount=0;}
+ while(serialCount<EXERCISES.length){
+   const x=EXERCISES[serialCount++];
+   if(x&&!serial.has(x.n))serial.set(x.n,serial.size+1);
+ }
+ if(canonical&&serial.has(canonical.n))return String(serial.get(canonical.n));
+ let h=2166136261;for(let i=0;i<n.length;i++){h^=n.charCodeAt(i);h=Math.imul(h,16777619);}
+ return 'P'+(h>>>0).toString(36).toUpperCase();
+}
+function overlay(e,label,size){
+ const q=norm(label), eqText=norm(e&&e.e||'');
+ let key='';
+ if(e&&Array.isArray(e.eq)&&e.eq.length){
+   const detected=EQ_DETECT.find(([k,re])=>e.eq.includes(k)&&re.test(q));
+   key=detected?detected[0]:e.eq[0];
+ }else{
+   const d=EQ_DETECT.find(([,re])=>re.test(eqText))||EQ_DETECT.find(([,re])=>re.test(q));
+   key=d?d[0]:'cuerpo';
+ }
+ if(!EQ_INFO[key])key='cuerpo';
+ const equip=EQ_INFO[key];
+ const muscle=e&&e.m||(/camin|marcha|correr|carrera/.test(q)?'Cardio':/jab|boxeo|costal/.test(q)?'Boxeo':'Calistenia');
+ let level=e&&e.lvl;
+ if(!level)level=/pistol|muscle.up|plancha frontal|avanzad/.test(q)?'avanzado':'principiante';
+ const levelName={principiante:'Principiante',intermedio:'Intermedio',avanzado:'Avanzado'}[norm(level)]||String(level);
+ const levelKey=['principiante','intermedio','avanzado'].includes(norm(level))?norm(level):'principiante';
+
+ let rest=label;
+ if(e&&e.base&&norm(label).startsWith(norm(e.base)))rest=label.slice(e.base.length);
+ rest=rest.replace(/[()]/g,' ').replace(/\s+/g,' ').trim().replace(/^(con|en|de|y|,)\s+/i,'').trim();
+ const features=[];
+ for(const [re,t] of FEATURES){
+   if(re.test(q)&&!features.includes(t))features.push(t);
+   if(t==='Descanso-pausa'&&features.includes(t))break;
+ }
+ // Conservar la descripción original de la variante; combina también los rasgos reconocidos.
+ const featureList=[];
+ for(const [re,t] of FEATURES){
+  if(!re.test(q)||featureList.includes(t))continue;
+  if(t==='Pausa'&&featureList.includes('Descanso-pausa'))continue;
+  if(t==='Sentado'&&!/\bsentad[oa]s\b/.test(q))continue;
+  if(t==='Inclinado'&&/declin/.test(q)&&!/\binclin/.test(q))continue;
+  featureList.push(t);
+ }
+ let variant=rest&&e&&e.base?rest:(featureList.length?featureList.slice(0,3).join(' · '):label);
+ if(!variant)variant=label;
+ variant=variant.charAt(0).toUpperCase()+variant.slice(1);
+ const code=serialOf(e,label);
+ const description=equip[0]+' · '+variant+' · '+levelName+' · '+muscle;
+ const max=size==='sm'?48:150;
+ return '<span class="fi-overlay fi-level-'+levelKey+'" data-fi-code="'+esc(code)+'">'+
+ '<span class="fi-eq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+equip[1]+'"/></svg><span class="fi-eq-name">'+esc(equip[0])+'</span></span>'+
+ '<span class="fi-muscle">'+muscleSVG(muscle)+'<span class="fi-muscle-name">'+esc(muscle)+'</span></span>'+
+ '<span class="fi-variant">'+esc(shortText(variant,max))+'</span>'+
+ '<span class="fi-meta"><span class="fi-level">'+esc(levelName)+'</span><span class="fi-number">#'+esc(code)+'</span></span>'+
+ '<span class="fi-sr">'+esc(description)+'</span></span>';
+}
+function backupImage(e,label){
+ const q=norm(label),m=e&&e.m||'';
+ if(!rules)rules=(map.rules||[]).map(([p,a,vs])=>[new RegExp(p),a,vs.map(([b,c])=>[new RegExp(b),c])]);
+ for(const [p,a,vs] of rules){
+  if(!p.test(q))continue;
+  let found=a;for(const [b,c] of vs)if(b.test(q))found=c;
+  if(map.ids.includes(found))return found;
+  break;
+ }
+ const byMuscle={'Pecho':'w1551','Espalda':'w1198','Hombros':'w348','Piernas':'t-squat','Glúteos':'w265','Brazos':'w92','Core':'t-plank','Boxeo':'c-shadow','Cardio':'c-run','Calistenia':'w1551','Movilidad':'t-dog','Aire libre y deportes':'c-walk'};
+ const candidates=[
+  /caminadora/.test(q)?'t-treadmill':'',
+  /camin|marcha|paseo/.test(q)?'c-walk':'',
+  /salto/.test(q)?'c-jump':'',
+  e&&(e.t==='estiramiento'||e.t==='movilidad')?'t-dog':'',
+  byMuscle[m], 't-plank','w1551',...map.ids
+ ];
+ return candidates.find(x=>x&&map.ids.includes(x))||'c-walk';
+}
 function html(name, size = 'sm') {
   const e = name && typeof name === 'object' ? name : exByName(name);
   const id = imageId(e || name);
-  const icon = e && (ICONS[e.m] || e.i) || '🤸';
   const label = e ? e.n : String(name || '');
   const alt = size === 'sm' ? '' : 'Imagen de referencia: ' + label;
-  return '<span class="fi-img fi-' + size + (id ? '' : ' fi-none') + '" data-fi="' + esc(id || 'fallback') + '"><span class="fi-fallback" aria-hidden="true">' + esc(icon) + '</span>' +
-    (id ? '<img src="./img/ejercicios/' + encodeURIComponent(id) + '.webp" alt="' + esc(alt) + '" loading="lazy" decoding="async">' : '') + '</span>';
+  return '<span class="fi-img fi-' + size + '" data-fi="' + esc(id) + '"><img src="./img/ejercicios/' + encodeURIComponent(id) + '.webp" alt="' + esc(alt) + '" loading="lazy" decoding="async">' + overlay(e,label,size) + '</span>';
 }
 document.addEventListener('error', ev => {
   const img = ev.target;
   if (img && img.tagName === 'IMG' && img.parentElement && img.parentElement.classList.contains('fi-img')) {
-    img.parentElement.classList.add('fi-none');
-    img.remove();
+    const backup = map.ids.includes('t-plank') ? 't-plank' : map.ids[0];
+    const url = './img/ejercicios/' + encodeURIComponent(backup) + '.webp';
+    if (!img.dataset.fiRetry && backup) {
+      img.dataset.fiRetry='1';
+      img.src=url;
+    }
   }
 }, true);
 window.FitIAImages = { html, id: imageId };
@@ -75,7 +258,7 @@ exDetailSheet = function (name) {
   if (sh) {
     const body = sh.querySelector('.body') || sh;
     body.insertAdjacentHTML('afterbegin', '<figure class="fi-detail">' + html(name, 'lg') +
-      (imageId(name) ? '<figcaption class="small muted">Imagen de referencia del movimiento.</figcaption>' : '') + '</figure>');
+      '<figcaption class="small muted">Imagen de referencia del movimiento con los datos de esta variante.</figcaption>' + '</figure>');
   }
   return out;
 };
@@ -284,7 +467,7 @@ window.FitIASteps = { open:syncSheet, importSteps, startMotion, stopMotion, acti
 
 /* ---------- créditos y accesos ---------- */
 async function credits() {
-  const sh = openSheet('Acerca de · Imágenes de ejercicios', '<p class="small muted">FitIA usa fotografías e ilustraciones de <a href="https://wger.de/" target="_blank" rel="noopener">wger</a> y <a href="https://commons.wikimedia.org/" target="_blank" rel="noopener">Wikimedia Commons</a>. Las imágenes se redujeron y convirtieron a WebP; cada variante conserva la licencia de su imagen original. Muchas variantes comparten la imagen de su movimiento base.</p><div id="fiCredits" class="small">Cargando créditos…</div>');
+  const sh = openSheet('Acerca de · Imágenes de ejercicios', '<p class="small muted">FitIA usa fotografías e ilustraciones de <a href="https://wger.de/" target="_blank" rel="noopener">wger</a> y <a href="https://commons.wikimedia.org/" target="_blank" rel="noopener">Wikimedia Commons</a>. Las imágenes se redujeron y convirtieron a WebP; cada variante conserva la licencia de su imagen original. Cada tarjeta añade sobre la imagen los datos de su variante.</p><div id="fiCredits" class="small">Cargando créditos…</div>');
   try {
     const r = await fetch('./img/ejercicios/credits.json');
     if (!r.ok) throw new Error('credits');
