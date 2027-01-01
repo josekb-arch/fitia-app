@@ -140,6 +140,7 @@ function render(){
    const week=p.kind==='semana';
    h+='<div class="card"><h3>'+(week?'Tu semana':'Organiza tus comidas')+'</h3><div class="fm-actions">'+
    btn(week?'🛒 Lista de compras de la semana':'🛒 Lista de compras','shop',p,di)+
+   btn('🍱 Preparar tuppers','prep',p,di)+
    btn(week?'↻ Regenerar semana':'↻ Regenerar menú','regen',p,di,null,'btn sm','data-fm-gen')+
    btn(week?'📋 Copiar a la próxima semana':'📋 Copiar al día siguiente','copy',p,di)+
    '</div></div>';
@@ -358,7 +359,7 @@ async function copy(p,di){
    if(s.weeks.some(w=>w.days[0].date===start)){
      if(!await confirmBox('Ya existe un menú para la próxima semana. ¿Reemplazarlo con esta copia?','Reemplazar'))return;
    }
-   cp.id=uid();cp.start=start;cp.created=Date.now();cp.selected=0;cp.shoppingDone={};cp.warning='';
+   cp.id=uid();cp.start=start;cp.created=Date.now();cp.selected=0;cp.shoppingDone={};cp.prepDone=[];cp.shoppingHome={};cp.warning='';
    cp.days.forEach(d=>{
      d.date=addDays(d.date,n);if(d.prepFrom)d.prepFrom=addDays(d.prepFrom,n);
      d.meals.forEach(m=>{m.id=uid();m.eaten=false;m.skipped=false;m.logged=null;});
@@ -370,7 +371,7 @@ async function copy(p,di){
    s.weekId=cp.id;s.view='semana';save();
    await C.sync();refresh();toast('Menú copiado a la próxima semana');
  }else{
-   const cp=clone(p);cp.id=uid();cp.start=addDays(p.days[0].date,1);cp.shoppingDone={};
+   const cp=clone(p);cp.id=uid();cp.start=addDays(p.days[0].date,1);cp.shoppingDone={};cp.prepDone=[];cp.shoppingHome={};
    cp.days.forEach(d=>{d.date=cp.start;d.meals.forEach(m=>{m.id=uid();m.eaten=false;m.skipped=false;m.logged=null;});d.target=C.targets(d.date,cp.cfg);});
    s.plans.dia=cp;save();await C.sync();refresh();toast('Menú copiado al día siguiente');
  }
@@ -523,7 +524,7 @@ function openMenu(kind='semana'){
 }
 function hub(){
  const items=[['craving','😋','Tengo antojo de…','Versión fit de lo que quieras comer'],['pick','🍴','¿Qué pido aquí?','Las 3 mejores opciones de un restaurante'],['week','🗓️','Mi menú semanal','Planea tus comidas y lista de compras'],...(C.hubItems||[])];
- const groups=[['Entrenamiento y progreso',['chat','strength','boxing','body','rest','report','muscles','gymcalc']],['Alimentación',['expiry','water','quickfood','week','craving','pick','nearby']],['Recuperación',['sleep','deload']],['Organización',['reminders','supplements','export']]];
+ const groups=[['Entrenamiento y progreso',['chat','strength','boxing','body','rest','report','muscles','gymcalc']],['Alimentación',['prep','expiry','water','quickfood','week','craving','pick','nearby']],['Recuperación',['sleep','deload']],['Organización',['reminders','supplements','export']]];
  return '<h1>Coach 🧠</h1><p class="sub">Tus herramientas para comer, entrenar y mejorar.</p>'+groups.map(([title,keys])=>{
  const xs=keys.map(k=>items.find(x=>x[0]===k)).filter(Boolean);
  return xs.length?'<h2 class="fm-hub-title">'+title+'</h2><div class="fm-hub">'+xs.map(([a,e,t,d])=>'<button type="button" class="card fm-hub-item" data-fm="'+a+'"><span aria-hidden="true">'+e+'</span><b>'+esc(t)+'</b><small>'+esc(d)+'</small></button>').join('')+'</div>':'';
