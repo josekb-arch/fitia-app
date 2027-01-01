@@ -136,10 +136,15 @@ function errorText(e){
 const fail=(code,msg)=>Object.assign(new Error(code),{code,userMessage:msg});
 let saved=Array.isArray(S.fridgeItems)?S.fridgeItems.slice():[];
 function openFridge(){
+ saved=Array.isArray(S.fridgeItems)?S.fridgeItems.slice():saved;
  const sh=openSheet('🧊 Escáner de refri','<div id="frRoot">Cargando…</div>');
  const root=sh.el.querySelector('#frRoot');
  let items=saved.slice(),busy=false,message='',isError=false,preview='',extras=[],limit=12;
- const persist=()=>{saved=items.slice();S.fridgeItems=saved.slice();save();};
+ const persist=()=>{
+   saved=items.slice();S.fridgeItems=saved.slice();
+   if(S.fridgeExpiry){const keep=new Set(saved.map(x=>norm(x).trim()));Object.keys(S.fridgeExpiry).forEach(k=>{if(!keep.has(k))delete S.fridgeExpiry[k];});}
+   save();
+ };
  function merge(vals){
    let added=0;
    for(const v of vals){
@@ -171,7 +176,8 @@ function openFridge(){
     '<div class="chips" id="frChips">'+(items.length?items.map((h,i)=>'<button type="button" class="chip on" data-fr-remove="'+i+'" aria-label="Quitar '+esc(h)+'" '+(busy?'disabled':'')+'>'+esc(h)+' ×</button>').join(''):'<span class="small muted">Aún no hay ingredientes.</span>')+'</div>'+
     '<div class="row" style="gap:6px;margin:10px 0"><input class="inp" id="frInput" list="frFoodList" maxlength="200" placeholder="Agregar: huevo, pollo, avena" aria-label="Agregar ingredientes" '+(busy?'disabled':'')+'><button type="button" class="btn sm" id="frAdd" '+(busy?'disabled':'')+'>Agregar</button></div>'+
     '<datalist id="frFoodList">'+[...new Set(m.foods.filter(f=>f.n!=='Agua natural').map(f=>f.es))].map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist>'+
-    (items.length?'<button type="button" class="link small" id="frClear" '+(busy?'disabled':'')+'>Borrar todos</button>':'')+
+    '<button type="button" class="btn sm block" id="frExpiry" style="margin:8px 0">📅 Cantidades y fechas de caducidad</button>'+
+    (items.length?'<button type="button" class="link small" id="frClear"  '+(busy?'disabled':'')+'>Borrar todos</button>':'')+
     '<div id="frResults">'+(items.length?
       '<div class="note" style="margin:12px 0"><b>Hoy te quedan:</b> '+Math.round(Math.max(0,rem.kcal))+' kcal · '+Math.round(Math.max(0,rem.p))+' g de proteína. Primero aparecen las recetas que puedes preparar con más de tus ingredientes y que caben hoy.</div>'+
       '<div class="between" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">'+list.length.toLocaleString('es-MX')+' recetas encontradas</h3><button type="button" class="btn sm" id="frFilter">Usar como filtro</button></div>'+
@@ -314,6 +320,7 @@ function openFridge(){
    const b=e.target.closest('button');if(!b||busy)return;
    if(b.dataset.frRemove!=null){items.splice(Number(b.dataset.frRemove),1);message='';isError=false;changed();}
    else if(b.id==='frAdd')add();
+   else if(b.id==='frExpiry'){if(window.FitIAExpiry){sh.close();FitIAExpiry.open();}}
    else if(b.id==='frClear'){items=[];preview='';message='';isError=false;changed();}
    else if(b.id==='frMore'){limit+=12;draw();}
    else if(b.id==='frGenerate')generate();
@@ -333,5 +340,5 @@ function openFridge(){
  FitIARecipes.load().then(draw).catch(()=>{if(root.isConnected)root.innerHTML='<p class="note warn" role="alert">No se pudieron cargar las recetas. Conéctate a internet e inténtalo de nuevo.</p>';});
  return sh;
 }
-window.FitIAFridge={open:openFridge,rank,items(){return saved.slice();}};
+window.FitIAFridge={open:openFridge,rank,setItems(v){saved=v.slice();S.fridgeItems=saved.slice();save();},items(){return Array.isArray(S.fridgeItems)?S.fridgeItems.slice():saved.slice();}};
 })();

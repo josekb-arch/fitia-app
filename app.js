@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.21';
+const APP_VERSION = '2.0.22';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -369,6 +369,7 @@ function viewHoy() {
   h += profileBanner();
   h += qrButton();
   h += backupReminderHtml();
+  if (window.FitIAExpiry) h += FitIAExpiry.home();
   if (typeof isVacationDay === 'function' && isVacationDay(d)) h += '<div class="card tight" style="border-color:var(--cyan);margin-bottom:10px"><div class="between"><span>🌴 <b>Modo pausa activo</b> · racha protegida</span><button class="btn sm ghost" data-act="open-vacation">Ver</button></div></div>';
   if (typeof xpSummaryCard === 'function') h += xpSummaryCard();
   if (typeof ccHomeHtml === 'function') h += ccHomeHtml();
