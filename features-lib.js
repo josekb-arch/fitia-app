@@ -20,7 +20,7 @@ function expand(row, man) {
   const m = man.muscles[row[2]];
   return { n: row[0], en: row[1], m, e: eq.length ? eq.map(k => EQ_LABEL[k] || k).join(' + ') : 'Peso corporal', eq, met: row[10],
     i: ICON[m] || '🏋️', s: (row[7] || []).map(c => man.cues[c]).filter(Boolean), lvl: (man.levels || [])[row[4]] || 'principiante',
-    t: man.types[row[5]], p: man.patterns[row[6]], easy: row[8] || '', hard: row[9] || '', base: row[12] || '', xl: 1 };
+    t: man.types[row[5]], p: man.patterns[row[6]], ...(Array.isArray(row[13]) ? { bp: row[13] } : {}), easy: row[8] || '', hard: row[9] || '', base: row[12] || '', xl: 1 };
 }
 
 XL.load = function () {
@@ -220,6 +220,7 @@ function libFiltered() {
   const words = q ? q.split(' ') : [];
   return EXERCISES.filter(e => {
     if (LIBF.m !== 'Todos' && e.m !== LIBF.m) return false;
+    if (LIBF.parts && LIBF.parts.length && window.FitIAParts && !LIBF.parts.some(k => FitIAParts.matches(e, k))) return false;
     if (LIBF.t !== 'Todos' && typeOf(e) !== LIBF.t) return false;
     if (LIBF.eq === 'ninguno') { if (eqKeysOf(e).length) return false; }
     else if (LIBF.eq !== 'Todos' && !eqKeysOf(e).includes(LIBF.eq)) return false;
@@ -234,7 +235,7 @@ function libResultsHtml() {
   const list = libFiltered();
   const shown = list.slice(0, LIBF.limit);
   let h = '<div class="small muted" style="margin:6px 0" id="xlLibCount">' + list.length.toLocaleString('es-MX') + ' ejercicio' + (list.length === 1 ? '' : 's') + (XL.loaded ? '' : ' · cargando biblioteca ampliada…') + '</div>';
-  h += '<div class="card list" id="liblist">' + (shown.length ? shown.map(e => '<div class="item" data-act="ex-detail" data-n="' + esc(e.n) + '">' + (window.FitIAImages ? FitIAImages.html(e, 'sm') : '<div class="ico">' + e.i + '</div>') + '<div class="grow"><b>' + esc(e.n) + '</b><span>' + esc(e.m) + ' · ' + esc(e.e) + (e.xl ? ' · ' + esc(e.lvl) : '') + '</span></div><span class="muted">›</span></div>').join('') : '<div class="empty">Sin resultados</div>') + '</div>';
+  h += '<div class="card list" id="liblist">' + (shown.length ? shown.map(e => '<div class="item" data-act="ex-detail" data-n="' + esc(e.n) + '">' + (window.FitIAImages ? FitIAImages.html(e, 'sm') : '<div class="ico">' + e.i + '</div>') + '<div class="grow"><b>' + esc(e.n) + '</b><span>' + esc(window.FitIAParts ? FitIAParts.tags(e).map(FitIAParts.label).join(', ') : e.m) + ' · ' + esc(e.e) + (e.xl ? ' · ' + esc(e.lvl) : '') + '</span></div><span class="muted">›</span></div>').join('') : '<div class="empty">Sin resultados</div>') + '</div>';
   if (list.length > shown.length) h += '<button class="btn block" id="xlLibMore" style="margin-top:8px">Ver más (' + (list.length - shown.length).toLocaleString('es-MX') + ' restantes)</button>';
   return h;
 }
@@ -243,6 +244,11 @@ function libViewHtml() {
   const chip = (attr, val, label, on) => '<button type="button" class="chip ' + (on ? 'on' : '') + '" ' + attr + '="' + esc(val) + '">' + esc(label) + '</button>';
   let h = '<input class="inp" id="xlLibQ" placeholder="Buscar ejercicio (español o inglés)…" value="' + esc(LIBF.q) + '">';
   h += '<div class="chips" style="margin-top:8px;flex-wrap:wrap" id="xlLibM">' + muscles.map(m => chip('data-xlm', m, m, LIBF.m === m)).join('') + '</div>';
+  if (window.FitIAParts) {
+    LIBF.parts = LIBF.parts || [];
+    h += '<label class="f" style="margin-top:6px" for="xlLibParts">Parte del cuerpo (puedes elegir varias)</label><select class="inp" id="xlLibParts" style="width:100%"><option value="">Elegir parte del cuerpo…</option>' + FitIAParts.filterOptions() + '</select><div class="chips" id="xlLibPartChips" style="flex-wrap:wrap;margin-top:6px">' +
+      LIBF.parts.map(k => '<button type="button" class="chip on" data-xlpart="' + esc(k) + '">' + esc(FitIAParts.label(k)) + ' ×</button>').join('') + '</div>';
+  }
   h += '<label class="f" style="margin-top:6px">Material</label><div class="chips" style="flex-wrap:wrap" id="xlLibE">' + chip('data-xleq', 'Todos', 'Todos', LIBF.eq === 'Todos') + chip('data-xleq', 'ninguno', '🤸 Sin material', LIBF.eq === 'ninguno') + XL_EQUIP.filter(x => x[0] !== 'alberca' && x[0] !== 'guantes').map(([k, l]) => chip('data-xleq', k, l, LIBF.eq === k)).join('') + '</div>';
   h += '<label class="f" style="margin-top:6px">Tipo</label><div class="chips" style="flex-wrap:wrap" id="xlLibT">' + chip('data-xlt', 'Todos', 'Todos', LIBF.t === 'Todos') + Object.entries(TYPE_LABEL).map(([k, l]) => chip('data-xlt', k, l, LIBF.t === k)).join('') + '</div>';
   h += '<div id="xlLibResults" style="margin-top:8px">' + libResultsHtml() + '</div>';
@@ -252,6 +258,19 @@ function bindLibView(root) {
   const refresh = () => { const r = root.querySelector('#xlLibResults'); if (r) { r.innerHTML = libResultsHtml(); bindMore(root); } };
   const q = root.querySelector('#xlLibQ');
   if (q) q.oninput = () => { LIBF.q = q.value; LIBF.limit = 60; refresh(); };
+  const partSelect = root.querySelector('#xlLibParts'), partChips = root.querySelector('#xlLibPartChips');
+  const drawParts = () => {
+    if (partChips) {
+      partChips.innerHTML = (LIBF.parts || []).map(k => '<button type="button" class="chip on" data-xlpart="' + esc(k) + '">' + esc(FitIAParts.label(k)) + ' ×</button>').join('');
+      partChips.querySelectorAll('[data-xlpart]').forEach(b => b.onclick = () => { LIBF.parts = LIBF.parts.filter(k => k !== b.dataset.xlpart); LIBF.limit = 60; drawParts(); refresh(); });
+    }
+  };
+  if (partSelect) partSelect.onchange = () => {
+    const k = partSelect.value;
+    if (k && !LIBF.parts.includes(k)) LIBF.parts.push(k);
+    partSelect.value = ''; LIBF.limit = 60; drawParts(); refresh();
+  };
+  drawParts();
   root.querySelectorAll('[data-xlm]').forEach(b => b.onclick = () => { LIBF.m = b.dataset.xlm; LIBF.limit = 60; root.querySelectorAll('[data-xlm]').forEach(x => x.classList.toggle('on', x === b)); refresh(); });
   root.querySelectorAll('[data-xleq]').forEach(b => b.onclick = () => { LIBF.eq = b.dataset.xleq; LIBF.limit = 60; root.querySelectorAll('[data-xleq]').forEach(x => x.classList.toggle('on', x === b)); refresh(); });
   root.querySelectorAll('[data-xlt]').forEach(b => b.onclick = () => { LIBF.t = b.dataset.xlt; LIBF.limit = 60; root.querySelectorAll('[data-xlt]').forEach(x => x.classList.toggle('on', x === b)); refresh(); });

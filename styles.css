@@ -401,3 +401,11 @@ body:has(#trainScreen) #sheetRoot .sheet{z-index:65}
 .fi-lg .fi-meta,.fi-guide .fi-meta{height:21px;padding:0 9px;font-size:11px}
 .fi-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 @media(max-width:350px){.fi-img.fi-sm{width:76px}.fi-sm .fi-variant{font-size:7px}}
+
+/* v2.0.0: selector de partes del cuerpo */
+.bp-picker{margin-top:4px}
+.bp-group{border:1px solid rgba(127,140,127,.3);border-radius:12px;padding:9px 10px;margin-top:8px}
+.bp-group>summary{cursor:pointer;font-weight:650;user-select:none}
+.bp-group>.chips{margin-top:9px;flex-wrap:wrap}
+.bp-selected{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:9px 0 2px}
+.bp-selected>.chip{flex:none;padding:4px 9px;font-size:12px}

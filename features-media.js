@@ -175,6 +175,7 @@ function overlay(e,label,size){
  if(!EQ_INFO[key])key='cuerpo';
  const equip=EQ_INFO[key];
  const muscle=e&&e.m||(/camin|marcha|correr|carrera/.test(q)?'Cardio':/jab|boxeo|costal/.test(q)?'Boxeo':'Calistenia');
+ const muscleLabel=e&&window.FitIAParts&&e.bp?FitIAParts.tags(e).map(FitIAParts.label).join(', '):(e&&window.FitIAParts&&FitIAParts.isDetail(FitIAParts.tags(e)[0])&&FitIAParts.tags(e)[0]!=='bp_mobility'?FitIAParts.label(FitIAParts.tags(e)[0]):muscle);
  let level=e&&e.lvl;
  if(!level)level=/pistol|muscle.up|plancha frontal|avanzad/.test(q)?'avanzado':'principiante';
  const levelName={principiante:'Principiante',intermedio:'Intermedio',avanzado:'Avanzado'}[norm(level)]||String(level);
@@ -201,11 +202,11 @@ function overlay(e,label,size){
  if(!variant)variant=label;
  variant=variant.charAt(0).toUpperCase()+variant.slice(1);
  const code=serialOf(e,label);
- const description=equip[0]+' · '+variant+' · '+levelName+' · '+muscle;
+ const description=equip[0]+' · '+variant+' · '+levelName+' · '+muscleLabel;
  const max=size==='sm'?48:150;
  return '<span class="fi-overlay fi-level-'+levelKey+'" data-fi-code="'+esc(code)+'">'+
  '<span class="fi-eq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+equip[1]+'"/></svg><span class="fi-eq-name">'+esc(equip[0])+'</span></span>'+
- '<span class="fi-muscle">'+muscleSVG(muscle)+'<span class="fi-muscle-name">'+esc(muscle)+'</span></span>'+
+ '<span class="fi-muscle">'+muscleSVG(muscle)+'<span class="fi-muscle-name">'+esc(muscleLabel)+'</span></span>'+
  '<span class="fi-variant">'+esc(shortText(variant,max))+'</span>'+
  '<span class="fi-meta"><span class="fi-level">'+esc(levelName)+'</span><span class="fi-number">#'+esc(code)+'</span></span>'+
  '<span class="fi-sr">'+esc(description)+'</span></span>';

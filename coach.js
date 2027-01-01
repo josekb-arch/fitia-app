@@ -21,6 +21,10 @@
 
 /* ---------- opciones ---------- */
 const CX_FOCUS = QR_FOCUS.concat([['caminar', '🚶 Caminar'], ['airelibre', '🌳 Cardio / aire libre']]);
+if (window.FitIAParts) for (const [k,l] of Object.entries(FitIAParts.labels)) {
+ if (!QR_FOCUS.some(x=>x[0]===k)) QR_FOCUS.push([k,l]);
+ if (!CX_FOCUS.some(x=>x[0]===k)) CX_FOCUS.push([k,l]);
+}
 const CX_EQUIP = [['nada', '🤸 Nada / peso corporal'], ['costal', '🥊 Costal'], ['guantes', '🧤 Guantes'], ['cuerda', '🪢 Cuerda'], ['mancuernas', 'Mancuernas'], ['barra', 'Barra'], ['banda', 'Banda'], ['banca', 'Banca'], ['dominadas', 'Barra de dominadas'], ['bici', '🚲 Bici'], ['alberca', '🏊 Alberca'], ['disco', 'Disco'], ['kettlebell', 'Kettlebell'], ['maquina', 'Máquinas'], ['polea', 'Poleas'], ['trx', 'TRX'], ['balon', 'Balón medicinal'], ['step', 'Step'], ['rodillo', 'Rodillo de abdomen'], ['foam', 'Foam roller'], ['manoplas', 'Manoplas'], ['caminadora', 'Caminadora'], ['eliptica', 'Elíptica'], ['remo', 'Remo'], ['escaladora', 'Escaladora'], ['gym', 'Gym']];
 const CX_GOALS = [['bajar', '🔥 Bajar grasa'], ['musculo', '💪 Músculo'], ['fuerza', '🏋️ Fuerza'], ['resistencia', '🫀 Resistencia'], ['box', '🥊 Box técnico'], ['movilidad', '🧘 Movilidad'], ['caminar', '🚶 Caminar']];
 const CX_LEVELS = [['principiante', 'Principiante'], ['intermedio', 'Intermedio'], ['avanzado', 'Avanzado']];
@@ -740,12 +744,14 @@ function cxFitMain(list, budget, cfg) {
 
 /* ---------- tipo de sesión ---------- */
 const CX_STRENGTH_F = ['pecho', 'espalda', 'piernas', 'brazos', 'hombro', 'abdomen', 'full', 'calistenia'];
+if(window.FitIAParts)CX_STRENGTH_F.push(...Object.keys(FitIAParts.labels).filter(k=>k.startsWith('bp_')&&k!=='bp_mobility'));
 function cxKind(cfg) {
   const f = cfg.focus || [];
   const hasBox = f.includes('box'), hasWalk = f.includes('caminar') || cfg.goal === 'caminar';
   const hasCardio = f.some(x => ['cardio', 'aire', 'airelibre', 'deportes', 'hiit'].includes(x));
   const hasStr = f.some(x => CX_STRENGTH_F.includes(x));
   if (cfg.goal === 'movilidad' && !hasBox) return 'movilidad';
+  if (f.length && f.every(x=>x==='bp_mobility')) return 'movilidad';
   if (hasBox && (hasWalk || hasCardio || hasStr)) return 'mixto-box';
   if (hasBox) return 'box';
   if (hasWalk && (hasStr || hasCardio)) return 'mixto-caminar';
@@ -1240,7 +1246,7 @@ function cxScaleSession(r, k, cfg) {
 function cxNormCfg(c) {
   const cfg = { ...(c || {}) };
   cfg.minutes = clamp(Math.round(num(cfg.minutes, 30)) || 30, 5, 120);
-  cfg.focus = Array.isArray(cfg.focus) ? cfg.focus.filter(f => CX_FOCUS.some(x => x[0] === f)) : [];
+  cfg.focus = Array.isArray(cfg.focus) ? [...new Set(cfg.focus.filter(f => CX_FOCUS.some(x => x[0] === f)))] : [];
   if (!cfg.focus.length) cfg.focus = ['full'];
   cfg.equip = Array.isArray(cfg.equip) ? cfg.equip.flatMap(k => k === 'gym' ? ['mancuernas', 'barra', 'banca'] : [k]).filter(k => CX_EQUIP.some(x => x[0] === k)) : [];
   cfg.level = ['principiante', 'intermedio', 'avanzado'].includes(cfg.level) ? cfg.level : (S.profile.level || 'principiante');
@@ -1266,14 +1272,19 @@ async function cxGenerate(cfg, opts = {}) {
     return r;
   }
   try {
-    const allowed = cxAllowedForAI(cfg);
+    const originalAllowed = cxAllowedForAI(cfg);
+    const focused = mbFocusedSamples(cfg);
+    const allowed = focused.length ? [...new Set(focused.concat(originalAllowed.filter(x=>{
+      const e=mbResolve(x.split(' | ')[0]);
+      return e && (['Movilidad','Cardio'].includes(e.m)||e.t==='caminar'||cfg.focus.some(f=>FitIAParts.matches(e,f))||(cfg.focus.includes('box')&&e.m==='Boxeo'));
+    })))] : originalAllowed;
     const system = SAFETY_SYS + ' Eres entrenador. Crea UNA sesión en español de México. ' + MB_PROMPT +
       'Usa como máximo una variante de cada movimiento base en sesiones de menos de 60 minutos y dos en sesiones largas. Respeta equipo, lesiones, nivel e intensidad. Incluye las categorías elegidas y caminata. Los tiempos incluyen descansos y transiciones. No uses ejercicios al fallo ni pesos máximos. En box solo técnica, sombra o costal, nunca sparring. Para adolescentes, principiantes o edad desconocida: RPE máximo 7 y nada extremo. Formato: {"nombre":"...","bloques":[{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto"]}]}';
     const user = JSON.stringify({
       minutosTotales: cfg.minutes, segundosTotales: cfg.minutes * 60,
       numeroDeBloques: mbCount(cfg.minutes), estructuraBloques: mbPromptBlocks(cfg),
       limites: { seriesMaximas: cxSafe() ? 4 : 5, rpeMaximo: cxRpeCap(cfg), segundosMaximosRound: cxSafe() ? 120 : 180 },
-      queEntrenar: cfg.focus, equipo: cfg.equip.length ? cfg.equip : ['peso corporal'], nivel: cxLevel(cfg), objetivo: lbl(CX_GOALS, cfg.goal),
+      queEntrenar: cfg.focus.map(f=>window.FitIAParts?FitIAParts.label(f):f), equipo: cfg.equip.length ? cfg.equip : ['peso corporal'], nivel: cxLevel(cfg), objetivo: lbl(CX_GOALS, cfg.goal),
       intensidad: cfg.intensity, lesionesOZonasAEvitar: cfg.injuries, diasPorSemana: cfg.days, edad: num(S.profile.age) || 'desconocida', ejerciciosPermitidos: allowed
     });
     let timer;
@@ -1426,7 +1437,106 @@ function mbDistribute(total, weights) {
   for (let i = 0; left > 0; i = (i + 1) % n, left--) out[order[i][1]]++;
   return out;
 }
+function mbPartCandidates(cfg,focus) {
+  const p=mbPool(cfg),P=window.FitIAParts;
+  const strength=p.fuerza.concat(p.calistenia);
+  if(focus==='bp_mobility')return p.movilidad.concat(p.estiramiento);
+  if(['cardio','aire','airelibre'].includes(focus))return [...new Set(p.cardio.filter(e=>!/intervalos|sprint|cuestas/i.test(e.n)).concat(mbWalkList(cfg)))];
+  if(focus==='caminar')return mbWalkList(cfg);
+  if(focus==='box')return p.box;
+  if(focus==='hiit')return p.hiit;
+  if(focus==='deportes')return EXERCISES.filter(e=>(e.grp==='deporte'||e.m==='Aire libre y deportes')&&cxUsable(e,cfg)&&(!window.FitIALib||FitIALib.safeFor(e,cfg)));
+  if(focus==='calistenia')return strength.filter(e=>window.FitIALib?!FitIALib.reqOf(e).length:true);
+  if(focus==='full')return strength.filter(e=>P.matches(e,'bp_full'));
+  return strength.filter(e=>P&&P.matches(e,focus));
+}
+const MB_PART_CACHE=new WeakMap();
+function mbPartsAvailable(cfg,focus){
+  if(['caminar','cardio','aire','airelibre'].includes(focus))return mbPartCandidates(cfg,focus);
+  const pool=mbPool(cfg);
+  let c=MB_PART_CACHE.get(pool);
+  if(!c){c=new Map();MB_PART_CACHE.set(pool,c);}
+  if(!c.has(focus))c.set(focus,mbPartCandidates(cfg,focus));
+  return c.get(focus);
+}
+function mbDetailedBlock(focus,index){
+  let type=['a','b','super','c','circuit'][index%5];
+  if(focus==='bp_mobility')type='mob';
+  else if(['cardio','aire','airelibre','deportes'].includes(focus))type='cardio';
+  else if(focus==='caminar')type='walk';
+  else if(focus==='box')type='box';
+  else if(focus==='hiit')type='hiit';
+  return {type,title:'🎯 '+String(window.FitIAParts.label(focus)).replace(/^[^\p{L}]+/u,''),focus};
+}
+function mbDetailedTemplate(cfg){
+  const P=window.FitIAParts,m=cfg.minutes;
+  const selected=[...new Set(cfg.focus)];
+  let n=mbCount(m);
+  const walks=selected.includes('caminar')||cfg.goal==='caminar';
+  if(selected.length+2>n)n=Math.min(Math.max(n,Math.min(selected.length+2,Math.floor(m/2))),20);
+  const midCount=Math.max(1,n-2);
+  const extraWalk=!walks&&m>=25&&midCount>selected.length;
+  let walkSlots=walks?Math.max(1,Math.min(cfg.goal==='caminar'?Math.ceil(midCount/2):1,midCount-1)):0;
+  const other=selected.filter(f=>f!=='caminar');
+  if(!other.length)walkSlots=midCount;
+  const counters=new Map(),main=[];
+  const rotation=Number(cfg.bpOffset)||0;
+  const partCount=Math.max(0,midCount-walkSlots-(extraWalk?1:0));
+  for(let i=0;i<partCount&&other.length;i++){
+    let chosen='';
+    for(let attempt=0;attempt<other.length&&!chosen;attempt++){
+      const f=other[(i+attempt)%other.length];
+      const subs=f==='full'?P.partsOf('bp_full'):f==='deportes'?[f]:P.partsOf(f);
+      const available=subs.filter(x=>mbPartsAvailable(cfg,x).length);
+      if(!available.length&&mbPartsAvailable(cfg,f).length)available.push(f);
+      if(available.length){
+        const c=counters.get(f)||0;
+        chosen=available[(c+rotation)%available.length];
+        counters.set(f,c+1);
+      }
+    }
+    if(!chosen)chosen=other[i%other.length];
+    main.push(mbDetailedBlock(chosen,i));
+  }
+  const totalWalks=walkSlots+(extraWalk?1:0);
+  for(let i=0;i<totalWalks;i++){
+    const at=Math.min(main.length,Math.round((i+1)*(main.length+1)/(totalWalks+1)));
+    main.splice(at,0,{type:'walk',title:totalWalks>1?'🚶 Caminata '+(i+1):'🚶 Caminata',focus:''});
+  }
+  const blocks=[{type:'warm',title:'🔥 Calentamiento',focus:''},...main,{type:'cool',title:'🧘 Enfriamiento',focus:''}];
+  let mins;
+  if(m<=10)mins=mbDistribute(m,blocks.map(b=>['warm','cool'].includes(b.type)?.5:1));
+  else{
+    const warm=m<=20?2:m<=30?3:m<=45?4:m<=60?5:6;
+    const cool=m<=20?2:m<=30?3:m<=60?4:5;
+    mins=[warm,...mbDistribute(m-warm-cool,main.map(b=>b.type==='walk'?(walks?1.8:1):1)),cool];
+  }
+  blocks.forEach((b,i)=>{
+    b.id=i+1;b.min=mins[i];b.targeted=1;
+    b.count=b.type==='walk'?1:b.min<=2?1:['super','circuit'].includes(b.type)&&b.min>=7?3:2;
+  });
+  return {cfg,kind:cxKind(cfg),blocks};
+}
+function mbFocusedSamples(input,limit=8){
+  if(!window.FitIAParts||!FitIAParts.active(input))return [];
+  const cfg=cxNormCfg(input),out=new Set();
+  const focuses=[...new Set(mbTemplate(cfg).blocks.map(b=>b.focus).filter(Boolean))];
+  for(const f of focuses){
+    const list=mbPartsAvailable(cfg,f),fam=new Set(),chosen=[];
+    for(const e of list){
+      const family=mbFam(e.n);
+      if(fam.has(family))continue;
+      fam.add(family);chosen.push(e);
+      if(chosen.length>=limit)break;
+    }
+    if(chosen.length<limit)for(const e of list){if(chosen.length>=limit)break;if(!chosen.includes(e))chosen.push(e);}
+    chosen.forEach(e=>out.add(e.n+' | '+FitIAParts.tags(e).map(FitIAParts.label).join(', ')+' | '+e.e));
+  }
+  return [...out];
+}
+
 function mbTemplate(input) {
+  if(window.FitIAParts&&FitIAParts.active(input))return mbDetailedTemplate(cxNormCfg(input));
   const cfg = cxNormCfg(input), f = cfg.focus, kind = cxKind(cfg), m = cfg.minutes;
   const eq = window.FitIALib ? FitIALib.expandEquip(cfg.equip) : cfg.equip;
   const hasBox = f.includes('box') || eq.some(k => ['costal','guantes','manoplas'].includes(k));
@@ -1567,9 +1677,9 @@ function mbTemplate(input) {
   });
   return {cfg,kind,blocks};
 }
-const MB_PROMPT = 'Divide la sesión en muchos bloques variados. Devuelve SOLO JSON compacto con el campo bloques: [{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto","nombre exacto"]}]. Respeta los id, nombres, orden y ejercicios por bloque de la estructura indicada. Los minutos son enteros y deben sumar exactamente el tiempo total, incluidos calentamiento y enfriamiento. Usa únicamente nombres exactos de ejercicios permitidos y no repitas variantes del mismo movimiento. ';
+const MB_PROMPT = 'Cuando un bloque indique parteDelCuerpo, usa solo ejercicios de esa parte. Divide la sesión en muchos bloques variados. Devuelve SOLO JSON compacto con el campo bloques: [{"id":1,"nombre":"Calentamiento","minutos":3,"ejercicios":["nombre exacto","nombre exacto"]}]. Respeta los id, nombres, orden y ejercicios por bloque de la estructura indicada. Los minutos son enteros y deben sumar exactamente el tiempo total, incluidos calentamiento y enfriamiento. Usa únicamente nombres exactos de ejercicios permitidos y no repitas variantes del mismo movimiento. ';
 function mbPromptBlocks(input) {
-  return mbTemplate(input).blocks.map(b => ({id:b.id,nombre:plain(b.title),minutos:b.min,numeroEjercicios:b.count}));
+  return mbTemplate(input).blocks.map(b => ({id:b.id,nombre:plain(b.title),minutos:b.min,numeroEjercicios:b.count,...(b.targeted&&b.focus?{parteDelCuerpo:FitIAParts.label(b.focus)}:{ })}));
 }
 function mbFam(name) { return window.FitIALib ? FitIALib.family(name) : norm(String(name)); }
 function mbResolve(x) {
@@ -1643,6 +1753,13 @@ function mbBuild(input, ai = null, opts = {}) {
     if(cache.has(b.id))return cache.get(b.id);
     let c=[];
     const t=b.type;
+    if(b.targeted&&b.focus){
+      c=mbPartsAvailable(cfg,b.focus).slice();
+      if(!c.length)for(const f of cfg.focus)c.push(...mbPartsAvailable(cfg,f));
+      c=[...new Set(c)];
+      cache.set(b.id,c);
+      return c;
+    }
     if(t==='warm') {
       c=pool.movilidad.concat(pool.caminar.filter(e=>/Caminar$/.test(e.n)));
       const start=['Calentamiento articular','Caminar'].map(cxByName).filter(e=>e&&cxUsable(e,cfg));
@@ -1713,10 +1830,10 @@ function mbBuild(input, ai = null, opts = {}) {
         }
       }
     }
-    if(!validAI)throw new Error('badjson');
+    if(!validAI && !(window.FitIAParts&&FitIAParts.active(cfg)&&Array.isArray(ai.bloques)&&ai.bloques.length))throw new Error('badjson');
     if(cfg.focus.includes('box')) {
       const all=[...proposed.values()].flat().concat(general);
-      if(!all.some(e=>e.m==='Boxeo'&&cxUsable(e,cfg)))throw new Error('nobox');
+      if(!all.some(e=>e.m==='Boxeo'&&cxUsable(e,cfg)) && !(window.FitIAParts&&FitIAParts.active(cfg)))throw new Error('nobox');
     }
   }
   if(aiMinutes.size) {
@@ -1778,13 +1895,19 @@ function mbBuild(input, ai = null, opts = {}) {
   const rounds=Math.max(...blocks.map(b=>b.count));
   for(let round=0;round<rounds;round++) {
     // Los bloques específicos eligen antes que los generales.
-    const order=blocks.slice().sort((a,b)=> (a.type==='core'?0:1)-(b.type==='core'?0:1));
+    const order=blocks.slice().sort((a,b)=> ((a.targeted&&a.focus)?-1:a.type==='core'?0:1)-((b.targeted&&b.focus)?-1:b.type==='core'?0:1));
     for(const b of order) {
       const arr=chosen.get(b.id);
       if(round>=b.count || arr.length>round)continue;
       let e=null;
       if(round===0 && b.type==='warm')e=['Calentamiento articular'].map(cxByName).find(x=>x&&cxUsable(x,cfg)&&free(x))||null;
       if(!e)e=pick(b,candidates(b),round===0);
+      if(!e && round===0 && b.targeted&&b.focus) {
+        let same=candidates(b).slice();
+        for(const f of cfg.focus)same=same.concat(mbPartsAvailable(cfg,f));
+        same=[...new Set(same)];
+        if(same.length)e=pick(b,same,true)||same.find(x=>!names.has(x.n))||same[0];
+      }
       if(!e && round===0) {
         const fallback=pool.movilidad.concat(strength,pool.caminar,pool.cardio);
         e=pick(b,fallback,true) || fallback[0] || cxByName('Caminar');
@@ -1909,7 +2032,27 @@ function mbPlanDayHtml(d) {
       b.entries.map(({e})=>'<div class="item">'+(window.FitIAImages?FitIAImages.html(e.name,'sm'):'')+'<div class="grow"><b>'+esc(e.name)+'</b><span>'+cxPresc(e)+(e.rest?' · descanso '+esc(fmtDur(e.rest)):'')+'</span></div></div>').join('')+
       '</div></div>').join('')+'</details>';
 }
+function mbWeekFocus(focus,i,days){
+  const P=window.FitIAParts;
+  if(!P||!P.active({focus}))return null;
+  const f=[...new Set(focus)];
+  const splits=['bp_push','bp_pull','bp_legs','bp_upper','bp_lower'];
+  if(f.length>1&&f.every(x=>splits.includes(x))){
+    const one=[f[i%f.length]];
+    return {focus:one,bpOffset:Math.floor(i/f.length)};
+  }
+  // Reparte las partes entre los días cuando son muchas; rota dentro de las agrupaciones.
+  if(f.length>=4&&days>=3){
+    const per=Math.max(2,Math.ceil(f.length/Math.min(days,3)));
+    const chosen=Array.from({length:Math.min(per,f.length)},(_,j)=>f[(i*per+j)%f.length]);
+    return {focus:chosen,bpOffset:i};
+  }
+  return {focus:f,bpOffset:i};
+}
 function mbPlanCfg(c,i) {
+  const chosen=mbWeekFocus(c.focus,i,c.days||4);
+  if(chosen)return {title:chosen.focus.map(f=>String(FitIAParts.label(f)).replace(/^[^\p{L}]+/u,'')).join(' + '),
+    cfg:cxNormCfg({equip:window.FitIALib?FitIALib.expandEquip(c.equip||[]):(c.equip||[]),level:c.level,minutes:c.minutes,focus:chosen.focus,bpOffset:chosen.bpOffset,xlStrict:true})};
   const eq=window.FitIALib?FitIALib.expandEquip(c.equip||[]):(c.equip||[]);
   const box=eq.some(k=>['costal','guantes','manoplas'].includes(k));
   let focus=['full'],title='Fuerza cuerpo completo';
@@ -1924,6 +2067,12 @@ function mbSwapOptions(r, block, i) {
   const list = block === 'final' ? r.finisherItems : r.exercises;
   const old = list[i]; if (!old) return [];
   const cfg = cxNormCfg(r.cfg || {}), lib = cxByName(old.name) || {};
+  if(window.FitIAParts&&FitIAParts.active(cfg)&&old.focus&&old.focus!=='caminar'&&['a','b','c','super','circuit','core','mob','cardio','box','hiit'].includes(old.mbType)){
+    const all=(r.warmupItems||[]).concat(r.exercises||[],r.finisherItems||[],r.cooldownItems||[]);
+    const names=new Set(all.map(e=>e.name)),counts=new Map();
+    all.forEach(e=>{if(e!==old){const f=mbFam(e.name);counts.set(f,(counts.get(f)||0)+1);}});
+    return mbPartsAvailable(cfg,old.focus).filter(e=>!names.has(e.n)&&(counts.get(mbFam(e.n))||0)<FitIALib.maxFamily(cfg.minutes)).slice(0,40);
+  }
   const all = (r.warmupItems || []).concat(r.exercises || [], r.finisherItems || [], r.cooldownItems || []);
   const counts = new Map();
   all.forEach(e => { if (e !== old) counts.set(mbFam(e.name), (counts.get(mbFam(e.name)) || 0) + 1); });
@@ -2071,6 +2220,13 @@ function cxWeekFactor(weeks, w) {
   return [[1, 'Base'], [1.08, 'Progresión'], [1.15, 'Progresión'], [0.75, 'Descarga'], [1.15, 'Construcción'], [1.22, 'Construcción'], [1.28, 'Pico'], [0.75, 'Descarga']][w - 1];
 }
 function cxDayTemplates(cfg) {
+  if(window.FitIAParts&&FitIAParts.active(cfg)){
+    const n=cfg.weekdays.length;
+    return Array.from({length:n},(_,i)=>{
+      const d=mbWeekFocus(cfg.focus,i,n);
+      return {label:d.focus.map(f=>String(FitIAParts.label(f)).replace(/^[^\p{L}]+/u,'')).join(' + '),focus:d.focus,bpOffset:d.bpOffset,goal:cfg.goal};
+    });
+  }
   const f = cfg.focus || [];
   const eq = cfg.equip || [];
   const box = f.includes('box') || cfg.goal === 'box' || ((eq.includes('costal') || eq.includes('guantes')) && !f.length);
@@ -2128,7 +2284,7 @@ async function cxBuildPlan(cfg, useAI) {
       const offset = (w - 1) * 7 + ((wd - startDow + 7) % 7);
       const date = addDays(start, offset);
       const t = templates[di];
-      const dcfg = cxNormCfg({ ...cfg, focus: t.focus, goal: t.goal, minutes: cfg.minutes, mode: 'sesion' });
+      const dcfg = cxNormCfg({ ...cfg, focus: t.focus, goal: t.goal, bpOffset:t.bpOffset||0, minutes: cfg.minutes, mode: 'sesion' });
       let r;
       if (useAI && !aiUsed && w === 1) { r = await cxGenerate(dcfg); aiUsed = r.source === 'ai'; }
       else r = cxLocal(dcfg);
@@ -2198,7 +2354,7 @@ function cxConfigHtml(cfg) {
   h += '<h3>1. ¿Cuánto tiempo tienes' + (cfg.mode === 'plan' ? ' por sesión' : '') + '?</h3>' + cxChips(std.map(n => [n, n + ' min']).concat([['custom', 'Otro']]), 'time', k => k === 'custom' ? custom : (!custom && cfg.minutes === +k)) +
     (custom ? '<label class="f">Minutos (5 a 120)</label><input class="inp" type="number" id="cxCustom" min="5" max="120" step="1" inputmode="numeric" value="' + cfg.minutes + '">' : '');
   h += '<h3 style="margin-top:18px">2. ¿Qué quieres entrenar?</h3><p class="small muted" style="margin:4px 0 0">Puedes elegir varias opciones. Combina por ejemplo Box + Caminar.</p>' +
-    cxChips(CX_FOCUS, 'focus', k => cfg.focus.includes(k), true);
+    (window.FitIAParts ? FitIAParts.html(cfg.focus, true) : cxChips(CX_FOCUS, 'focus', k => cfg.focus.includes(k), true));
   if (cfg.focus.includes('caminar') || cfg.goal === 'caminar') {
     h += '<label class="f">Tipo de caminata</label>' + cxChips([['auto', 'Donde sea'], ['playa', '🏖️ En la playa'], ['arena', 'En arena'], ['inclinada', 'Con pendiente'], ['senderismo', 'Senderismo'], ['aire', '🌳 Al aire libre'], ['interiores', 'En interiores']].concat((cfg.equip || []).includes('caminadora') ? [['caminadora', '🏃 En caminadora']] : []), 'place', k => (cfg.walkPlace || 'auto') === k) +
       '<label class="f">Estilo</label>' + cxChips([['auto', 'Automático'], ['continuo', 'Continua'], ['intervalos', 'Intervalos caminar-trotar']], 'style', k => (cfg.walkStyle || 'auto') === k);
@@ -2361,6 +2517,7 @@ function cxSheet(opts = {}) {
     $$('[data-weeks]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.weeks = +b.dataset.weeks; config(); });
     $$('[data-time]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.minutes = b.dataset.time === 'custom' ? (std0(cfg.minutes) ? 40 : cfg.minutes) : +b.dataset.time; config(); });
     $$('[data-focus]', body).forEach(b => b.onclick = () => { syncCustom(); const f = b.dataset.focus; cfg.focus = cfg.focus.includes(f) ? cfg.focus.filter(x => x !== f) : [...cfg.focus, f]; config(); });
+    if (window.FitIAParts) FitIAParts.bind(body, cfg, () => { syncCustom(); config(); });
     $$('[data-place]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.walkPlace = b.dataset.place; config(); });
     $$('[data-style]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.walkStyle = b.dataset.style; config(); });
     $$('[data-goal]', body).forEach(b => b.onclick = () => { syncCustom(); cfg.goal = b.dataset.goal; config(); });
@@ -2849,7 +3006,7 @@ document.addEventListener('click', async (ev) => {
 });
 
 Object.assign(window, { cxExSec, cxTrainWork, cxTrainRest, cxStartPause });
-window.FitIABlocks = { build: mbBuild, template: mbTemplate, count: mbCount, prompt: MB_PROMPT, promptBlocks: mbPromptBlocks, blocks: mbBlocks, day: mbDay, dayHtml: mbPlanDayHtml, planCfg: mbPlanCfg, refit: mbRefit, seconds: cxSessionSeconds, refresh: cxRefresh, view: r => cxSheet({ routine: r }) };
+window.FitIABlocks = { focusedSamples: mbFocusedSamples, build: mbBuild, template: mbTemplate, count: mbCount, prompt: MB_PROMPT, promptBlocks: mbPromptBlocks, blocks: mbBlocks, day: mbDay, dayHtml: mbPlanDayHtml, planCfg: mbPlanCfg, refit: mbRefit, seconds: cxSessionSeconds, refresh: cxRefresh, view: r => cxSheet({ routine: r }) };
 window.FitIACoach = Object.assign(window.FitIACoach || {}, { swapMulti: (r,i) => cxSwap(r,'main',i,''), last: () => CX_LAST,  cxBuildPlan, cxSheet, cxPlanToday, cxStartRounds, cxFromAI, cxFitSession, cxGuideSteps, cxOpenGuide });
 
 const _cxRoutineMinutes = routineMinutes;
