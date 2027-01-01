@@ -85,13 +85,13 @@ function openTimeFavorites(meal = defaultMeal()) {
     $$('[data-tfm]', sh.el).forEach(b => b.onclick = () => { sel = b.dataset.tfm; draw(); });
     $$('[data-tfadd]', sh.el).forEach(b => b.onclick = () => {
       const src = list[+b.dataset.tfadd].item;
-      addFoodEntry(typeof DAY !== 'undefined' ? DAY : dkey(), { ...src, id: uid(), meal: sel });
+      addFoodEntry(TAB === 'comida' ? SEL_DATE : dkey(), { ...src, id: uid(), meal: sel });
       if (typeof window.fitiaAddXP === 'function') window.fitiaAddXP('food', { count: 1 });
       toast('Agregado a ' + mealName(sel));
     });
     $$('[data-tffav]', sh.el).forEach(b => b.onclick = () => {
       const f = favs[+b.dataset.tffav];
-      addFoodEntry(typeof DAY !== 'undefined' ? DAY : dkey(), entryFromFood(f, f.g || 100, sel, f.u));
+      addFoodEntry(TAB === 'comida' ? SEL_DATE : dkey(), entryFromFood(f, f.g || 100, sel, f.u));
       if (typeof window.fitiaAddXP === 'function') window.fitiaAddXP('food', { count: 1 });
       toast('Favorito agregado a ' + mealName(sel));
     });

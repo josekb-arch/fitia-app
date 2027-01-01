@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.17';
+const APP_VERSION = '2.0.18';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -423,6 +423,7 @@ function viewComida() {
     h += '<div class="card"><div class="meal-head"><div class="t"><span>' + e + '</span>' + name + '</div><div class="row"><span class="small muted">' + r0(kc) + ' kcal</span><button class="icon-btn" style="width:32px;height:32px" data-act="food-add" data-meal="' + k + '">＋</button></div></div>';
     if (!items.length) h += '<div class="empty" style="padding:10px">Sin registros</div>';
     else h += '<div class="list">' + items.map(x => '<div class="item" data-act="food-edit" data-id="' + x.id + '"><div class="grow"><b>' + esc(x.name) + '</b><span>' + esc(x.portion || (x.grams ? x.grams + ' g' : '')) + ' · P ' + r1(x.p) + ' · C ' + r1(x.c) + ' · G ' + r1(x.f) + '</span>' + limMarkHtml(marks, x) + '</div><div class="kcal">' + r0(x.kcal) + '<small>kcal</small></div></div>').join('') + '</div>';
+    if (window.FitIAQuickFood) h += FitIAQuickFood.diary(d, k);
     h += '</div>';
   });
   // history
