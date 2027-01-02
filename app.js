@@ -3200,21 +3200,60 @@ function targetsHtml() {
     '<p class="small muted" style="margin-top:8px">' + esc(bmiLabel(c.bmi, c.teen)) + ' Peso mínimo permitido para tu estatura: ' + r1(c.minWeight) + ' kg.</p>' +
     (c.teen ? '<div class="note warn">Como tienes menos de 18 años y sigues creciendo, consulta a un nutriólogo o a tu médico antes de reducir calorías. El ritmo máximo es de 0.5 kg por semana y respetamos un mínimo seguro.</div>' : '');
 }
+function refreshCalorieViews() {
+  if (!S.onboarded) return;
+  const root = view(), y = window.scrollY;
+  const opened = $$('details', root).map(d => d.open);
+  const scroll = root.scrollTop;
+  render();
+  $$('details', view()).forEach((d, i) => { if (opened[i]) d.open = true; });
+  view().scrollTop = scroll;
+  if (window.scrollY !== y) window.scrollTo(0, y);
+}
+function applyLiveProfile(root) {
+  const field = id => $('#' + id, root);
+  const val = id => field(id)?.value ?? '';
+  const p = S.profile, errors = [];
+  const candidate = { ...p, name: val('pname').trim(), sex: val('psex') === 'f' ? 'f' : 'm' };
+  for (const [id,key,min,max,label] of [['page','age',10,100,'Edad'],['pheight','height',100,230,'Estatura'],['pweight','weight',25,300,'Peso']]) {
+    const raw = val(id), n = Number(raw);
+    if (raw !== '' && isFinite(n) && n >= min && n <= max) candidate[key] = n;
+    else errors.push(label + ': escribe un valor entre ' + min + ' y ' + max + '.');
+  }
+  const targetEl = field('ptarget'), rawTarget = targetEl ? targetEl.value : '';
+  const err = targetEl?.validity?.badInput ? 'Escribe un peso meta válido.' : goalWeightError(rawTarget,num(candidate.age,15),candidate.sex,num(candidate.height,170));
+  let nextTarget = err ? S.goal.targetWeight : (rawTarget === '' ? '' : Number(rawTarget));
+  if (err) {
+    errors.unshift(err);
+    const oldErr = goalWeightError(nextTarget,num(candidate.age,15),candidate.sex,num(candidate.height,170));
+    if (oldErr) {
+      candidate.age = p.age; candidate.height = p.height; candidate.sex = p.sex;
+    }
+  }
+  const last = latestWeight(), current = last ? num(last.kg) : num(p.weight);
+  Object.assign(p,{name:candidate.name,age:candidate.age,height:candidate.height,sex:candidate.sex});
+  if (num(candidate.weight) !== current && num(candidate.weight) >= 25) setTodayWeight(num(candidate.weight));
+  const act = Number(val('pact'));
+  if (ACTS.some(a => a[0] === act)) p.activity = act;
+  const on = $('#pgoal button.on',root); if (on) S.goal.type = on.dataset.v;
+  S.goal.targetWeight = nextTarget;
+  const pace = val('ppace');
+  if (PACES.some(x => x[0] === pace)) S.goal.pace = pace;
+  updatePaceOptions(root,'ppace',S.goal.type);
+  const box = $('#ptargetError',root);
+  if (box) { box.textContent = errors.join(' '); box.style.display = errors.length ? '' : 'none'; }
+  save();
+  $('#ptargets',root).innerHTML = targetsHtml();
+  refreshCalorieViews();
+}
 function openProfile() {
   const sh = openSheet('Mi perfil y objetivo', profileForm() + '<div id="ptargets" style="margin-top:14px">' + targetsHtml() + '</div>', { footer: '<button class="btn primary block" id="psave">Guardar</button>' });
   bindGoalSeg(sh.el);
-  const recalc = () => {
-    if (readProfileForm(sh.el)) { $('#ptargets', sh.el).innerHTML = targetsHtml(); render(); }
-  };
-  sh.el.addEventListener('change', recalc);
+  const recalc = () => applyLiveProfile(sh.el);
+  sh.el.addEventListener('input', e => { if (e.target.matches('input,select')) recalc(); });
+  sh.el.addEventListener('change', e => { if (e.target.matches('input,select')) recalc(); });
   $$('#pgoal button', sh.el).forEach(b => b.addEventListener('click', recalc));
-  let timer;
-  $('#ptarget', sh.el).addEventListener('input', e => {
-    clearTimeout(timer);
-    timer = setTimeout(() => { if (e.target.isConnected) recalc(); }, 450);
-  });
   $('#psave', sh.el).onclick = () => {
-    clearTimeout(timer);
     if (!readProfileForm(sh.el)) { const b = $('#ptargetError', sh.el); if (b) b.scrollIntoView({ block: 'center' }); return; }
     closeAllSheets(); render(); toast('Perfil guardado');
   };
@@ -3397,9 +3436,42 @@ function showOnboarding() {
     h += '<h1>Tu objetivo</h1><p class="sub">Lo puedes cambiar cuando quieras.</p>' + [['bajar', '🔥', 'Bajar de peso', 'Déficit moderado y seguro'], ['musculo', '💪', 'Ganar músculo', 'Un poco más de calorías y fuerza'], ['mantener', '⚖️', 'Mantener', 'Mantener tu peso y estar en forma']].map(([k, e, l, s]) => '<button class="opt ' + (S.goal.type === k ? 'on' : '') + '" data-goal="' + k + '"><span class="e">' + e + '</span><div>' + l + '<small>' + s + '</small></div></button>').join('') + '<label class="f">Peso meta (kg, opcional)</label><input class="inp" id="otarget" type="number" inputmode="decimal" step="0.1" value="' + esc(S.goal.targetWeight) + '"><div class="note warn" id="otargetError" role="alert" style="display:none;margin-top:8px"></div>' + paceSelect('opace');
   }
   if (ONB === 3) h += '<h1>Tu plan diario</h1><p class="sub">Calculado con la fórmula Mifflin-St Jeor.</p>' + targetsHtml() + '<div class="note" style="margin-top:10px">📲 Para instalarla: iPhone → Safari → Compartir → Agregar a inicio. Android → Chrome → Instalar app.</div>';
+  if (ONB === 1 || ONB === 2) h += '<div id="onbTargets" style="margin-top:14px">' + (profileOk() ? targetsHtml() : '') + '</div>';
   h += '<div class="row" style="margin-top:20px">' + (ONB > 0 ? '<button class="btn" id="oback">Atrás</button>' : '') + '<button class="btn primary block" id="onext">' + (ONB === 3 ? '¡Empezar!' : 'Continuar') + '</button></div></div>';
   o.innerHTML = h;
   $$('[data-goal]', o).forEach(b => b.onclick = () => { S.goal.type = b.dataset.goal; $$('[data-goal]', o).forEach(x => x.classList.toggle('on', x === b)); updatePaceOptions(o, 'opace', S.goal.type); });
+  const liveOnboarding = () => {
+    const box = $('#onbTargets', o); if (!box) return;
+    if (ONB === 1) {
+      const p = S.profile;
+      p.name = $('#opname',o).value.trim();
+      p.sex = $('#opsex',o).value;
+      p.activity = num($('#opact',o).value,1.55);
+      for (const [id,key,min,max] of [['opage','age',10,100],['opweight','weight',25,300],['opheight','height',100,230]]) {
+        const n = Number($('#'+id,o).value);
+        if (isFinite(n) && n >= min && n <= max) {
+          if (key === 'weight' && latestWeight()) setTodayWeight(n);
+          else p[key] = n;
+        }
+      }
+      save();
+    } else if (ONB === 2) {
+      const el = $('#otarget',o), raw = el.value;
+      const err = el.validity.badInput ? 'Escribe un peso meta válido.' : goalWeightError(raw,num(S.profile.age),S.profile.sex,num(S.profile.height));
+      const warning = $('#otargetError',o);
+      warning.textContent = err; warning.style.display = err ? '' : 'none';
+      if (!err) S.goal.targetWeight = raw ? Number(raw) : '';
+      S.goal.pace = $('#opace',o).value || 'normal';
+      save();
+    }
+    box.innerHTML = profileOk() ? targetsHtml() : '';
+  };
+  if (ONB === 1 || ONB === 2) {
+    const step = o.firstElementChild;
+    step.addEventListener('input', liveOnboarding);
+    step.addEventListener('change', liveOnboarding);
+    $$('[data-goal]',o).forEach(b => b.addEventListener('click',liveOnboarding));
+  }
   if ($('#oback', o)) $('#oback', o).onclick = () => { ONB--; showOnboarding(); };
   $('#onext', o).onclick = () => {
     if (ONB === 1) {
@@ -3426,6 +3498,39 @@ function simpleLog(title, label, value, cb, type = 'number') {
   $('#slok', sh.el).onclick = () => { cb($('#slv', sh.el).value); sh.close(); render(); };
   setTimeout(() => $('#slv', sh.el).focus(), 250);
 }
+function openLiveWeight() {
+  const current = latestWeight() ? latestWeight().kg : S.profile.weight || '';
+  const sh = openSheet('⚖️ Peso', '<label class="f" for="slv">Peso de hoy (kg)</label><input class="inp" id="slv" type="number" inputmode="decimal" step="0.1" value="' + esc(current) + '"><div class="note warn" id="liveWeightError" role="alert" style="display:none;margin-top:8px"></div><div id="liveWeightPreview" style="margin-top:14px">' + targetsHtml() + '</div>', { footer: '<button class="btn primary block" id="slok">Guardar</button>' });
+  const input = $('#slv',sh.el), error = $('#liveWeightError',sh.el);
+  let changed = false;
+  const update = () => {
+    const kg = Number(input.value);
+    if (!(kg >= 25 && kg <= 300)) {
+      error.textContent = 'Escribe un peso entre 25 y 300 kg.'; error.style.display = '';
+      return false;
+    }
+    error.style.display = 'none';
+    const last = latestWeight();
+    if (!last || last.d !== dkey() || num(last.kg) !== kg) {
+      setTodayWeight(kg); save(); changed = true;
+    }
+    $('#liveWeightPreview',sh.el).innerHTML = targetsHtml();
+    refreshCalorieViews();
+    return true;
+  };
+  input.addEventListener('input',update);
+  input.addEventListener('change',update);
+  $('#slok',sh.el).onclick = () => {
+    if (input.value !== '' && !update()) return;
+    if (input.value === '' || input.validity.badInput) { update(); return; }
+    if (changed) checkBadges();
+    sh.close(); render();
+  };
+  // Closing the sheet also preserves any valid weight already entered.
+  sh.el.addEventListener('focusout', () => { if (changed) { changed = false; checkBadges(); } });
+  setTimeout(() => input.focus(),250);
+}
+
 function logMeasure() {
   const last = S.measures.find(m => m.d === dkey()) || {};
   const sh = openSheet('📏 Medidas (cm)', '<div class="grid2">' + MEASURES.map(([k, l]) => '<div><label class="f">' + l + '</label><input class="inp" data-m="' + k + '" type="number" inputmode="decimal" step="0.1" value="' + esc(last[k] || '') + '"></div>').join('') + '</div>', { footer: '<button class="btn primary block" id="mok">Guardar</button>' });
@@ -3455,7 +3560,7 @@ document.addEventListener('click', async (ev) => {
     case 'water-cup': { const d = dkey(); const i = +ds.i; const cur = Math.floor((S.water[d] || 0) / 250); S.water[d] = (cur === i ? i - 1 : i) * 250; save(); checkBadges(); render(); break; }
     case 'log-sleep': if (window.FitIASleep) { FitIASleep.open(); break; } simpleLog('😴 Sueño', 'Horas dormidas anoche', S.sleep[dkey()] || '', v => { S.sleep[dkey()] = num(v); save(); checkBadges(); }); break;
     case 'log-steps': simpleLog('👟 Pasos', 'Pasos de hoy', S.steps[dkey()] || '', v => { S.steps[dkey()] = num(v); save(); }); break;
-    case 'log-weight': simpleLog('⚖️ Peso', 'Peso de hoy (kg)', latestWeight() ? latestWeight().kg : S.profile.weight || '', v => { const kg = num(v); if (!(kg >= 25 && kg <= 300)) { toast('Escribe un peso entre 25 y 300 kg'); return; } setTodayWeight(kg); save(); checkBadges(); }); break;
+    case 'log-weight': openLiveWeight(); break;
     case 'del-weight': S.weights = S.weights.filter(w => w.d !== ds.d); { const last = latestWeight(); if (last) S.profile.weight = num(last.kg); } save(); render(); break;
     case 'log-measure': logMeasure(); break;
     case 'measure-sel': MEASURE = ds.k; render(); break;
