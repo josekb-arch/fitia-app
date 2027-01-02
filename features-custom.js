@@ -664,6 +664,7 @@ function ccContext() {
   return {
     fecha:today, mes:CC_MONTHS[new Date().getMonth()], diasRestantesMes:ccMonthDays(today),
     edad:c.age, objetivo:goalLabel(S.goal.type), nivel:S.profile.level||'principiante',
+    pesoActual:c.w, calorias:{metodo:'Mifflin-St Jeor',TMB:r0(c.bmr),TDEE:r0(c.tdee),meta:c.target,modo:c.mode,proteina:c.prot,fechaEstimada:c.eta||null,aviso:c.note||null},
     intereses:'box sin contacto, caminar y actividad diaria',
     entrenamientosRecientes:workouts.slice(-14).map(w=>({fecha:w.d,nombre:String(w.name||'').slice(0,60),minutos:num(w.minutes)})),
     pasosPromedio:steps.length?Math.round(avg(steps)):null, metaPasos:num(S.stepGoal,8000),

@@ -365,7 +365,7 @@ async function sync(){
      if(d.date<dkey())continue;
      const T=C.targets(d.date,p.cfg);
      const o=d.target||{};
-     if(Math.abs(num(o.kcal)-T.kcal)>2||Math.abs(num(o.c)-T.c)>3||Math.abs(num(o.f)-T.f)>3||!o.lim||
+     if(Math.abs(num(o.kcal)-T.kcal)>2||Math.abs(num(o.c)-T.c)>3||Math.abs(num(o.f)-T.f)>3||Math.abs(num(o.p)-T.p)>3||!o.lim||
        Math.abs(o.lim.f-T.lim.f)>1||Math.abs(o.lim.az-T.lim.az)>1||Math.abs(o.lim.na-T.lim.na)>1)changed.push({p,d,T});
    }
  }

@@ -171,7 +171,7 @@ function openDescribeFoodOffline(meal = defaultMeal()) {
 /* ===================== #5 FOTO DEL MENÚ DE RESTAURANTE (IA) ===================== */
 function openMenuPhotoAI(meal = defaultMeal()) {
   const c = calc(), t = dayTotals((typeof DAY !== 'undefined' ? DAY : dkey()));
-  const remK = Math.max(200, r0(c.target - t.kcal));
+  const remK = Math.max(0, r0((typeof limValues === 'function' ? limValues().kcal : c.target) - t.kcal));
   const remP = Math.max(15, r0(c.prot - t.p));
   const remF = Math.max(10, r0(c.fat - t.f));
   const sh = openSheet('🍽️ Foto del menú de restaurante',

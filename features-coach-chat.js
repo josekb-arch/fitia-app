@@ -17,6 +17,7 @@ function context(){
  }).filter(Boolean):[];
  return {
    fecha:today,
+   calculoCalorias:(()=>{const c=calc();return {pesoActual:c.w,metabolismoBasal:r0(c.bmr),gastoTotal:r0(c.tdee),entrenamientoAdicional:c.trainingExtra,modo:c.mode,ritmoKgSemana:r1(c.effectivePace),metaKcal:c.target,deficitKcal:c.mode==='bajar'?Math.max(0,r0(c.tdee)-c.target):0,pesoMeta:c.blocked?null:c.goalWeight||null,fechaEstimada:c.eta||null,aviso:c.note||null};})(),
    hoy:{
      meta:{kcal:T.kcal,proteina:T.p,carbohidratos:T.c,grasa:T.f,limites:T.lim},
      consumido:Object.fromEntries(C.K.map(k=>[k,r1(t[k])])),

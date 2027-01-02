@@ -279,7 +279,7 @@ function openWeeklyBalance() {
   const c = calc();
   const rows = days.map(d => {
     const t = dayTotals(d);
-    const burned = r0(c.tdee + dayBurned(d));
+    const burned = r0(c.baseTdee + dayBurned(d));
     const eaten = r0(t.kcal);
     return { d, lbl: DAYS_ES[parseD(d).getDay()].slice(0, 3), eaten, burned, ex: r0(dayBurned(d)), p: r1(t.p), cb: r1(t.c), f: r1(t.f), net: eaten ? eaten - burned : 0 };
   });

@@ -19,7 +19,7 @@ function limDefaults(c = calc()) { return { f: c.fat, az: 50, na: 2300, kcal: c.
 function limRanges(c = calc()) {
   const d = limDefaults(c);
   // La meta personalizada nunca puede quedar por debajo del mínimo seguro.
-  const kcalMin = Math.ceil(Math.min(d.kcal, c.floor));
+  const kcalMin = Math.ceil(c.floor);
   return {
     kcal: [kcalMin, Math.max(6000, d.kcal)],
     f: [Math.min(d.f, Math.max(35, Math.ceil(c.w * 0.6))), Math.max(250, d.f)],

@@ -1,6 +1,6 @@
 'use strict';
 /* ===================== FitIA · app ===================== */
-const APP_VERSION = '2.0.29';
+const APP_VERSION = '2.0.30';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -152,29 +152,160 @@ const isOnline = () => navigator.onLine !== false;
 /* ---------- cálculos ---------- */
 const ACTS = [[1.2, 'Sedentario', 'Poco o nada de ejercicio'], [1.375, 'Ligero', 'Ejercicio 1-3 días/semana'], [1.55, 'Moderado', 'Ejercicio 3-5 días/semana'], [1.725, 'Activo', 'Ejercicio 6-7 días/semana'], [1.9, 'Muy activo', 'Entreno intenso diario o trabajo físico']];
 function profileOk() { const p = S.profile; return num(p.age) > 0 && num(p.weight) > 0 && num(p.height) > 0; }
+const PACES = [['suave', 'Suave', 0.25], ['normal', 'Normal', 0.4], ['rapido', 'Rápido', 0.5]];
+// CDC, percentil 5 de IMC por edad (10 a 17 años) y sexo; adultos: OMS 18.5.
+const BMI_MIN_TEEN = {"m":[14.219,14.56,14.977,15.459,15.991,16.555,17.132,17.703],"f":[14.035,14.403,14.833,15.307,15.808,16.31,16.788,17.212]};
+function minHealthyBmi(age, sex) {
+  if (age >= 18) return 18.5;
+  return BMI_MIN_TEEN[sex === 'f' ? 'f' : 'm'][clamp(Math.floor(age), 10, 17) - 10];
+}
+function minHealthyWeight(age, sex, h) { return Math.ceil(minHealthyBmi(age, sex) * Math.pow(h / 100, 2) * 10 - 1e-7) / 10; }
+function goalWeightError(value, age, sex, h) {
+  if (value === '' || value == null) return '';
+  const n = Number(String(value).replace(',', '.'));
+  if (!isFinite(n) || n <= 0 || n > 300) return 'Escribe un peso meta válido entre 1 y 300 kg.';
+  if (age > 0 && h > 0 && n < minHealthyWeight(age, sex, h) - 1e-7) {
+    return 'Ese peso meta está por debajo de un IMC saludable para tu edad y sexo. El mínimo permitido es ' + r1(minHealthyWeight(age, sex, h)) + ' kg.';
+  }
+  return '';
+}
+function latestWeight(state = S) {
+  const today = dkey(); let latest = null;
+  (Array.isArray(state.weights) ? state.weights : []).forEach(x => {
+    if (x && typeof x.d === 'string' && x.d <= today && num(x.kg) >= 25 && num(x.kg) <= 300 && (!latest || x.d >= latest.d)) latest = x;
+  });
+  return latest;
+}
+function setTodayWeight(kg) {
+  S.weights = (Array.isArray(S.weights) ? S.weights : []).filter(x => x && x.d !== dkey());
+  S.weights.push({ d: dkey(), kg });
+  const last = latestWeight(); S.profile.weight = last ? num(last.kg) : kg;
+}
+function migrateCalories(state) {
+  if (!state || typeof state !== 'object') return state;
+  if (!state.goal || typeof state.goal !== 'object' || Array.isArray(state.goal)) state.goal = { type: 'mantener', targetWeight: '' };
+  const g = state.goal;
+  if (!['bajar', 'musculo', 'mantener'].includes(g.type)) g.type = 'mantener';
+  if (!PACES.some(x => x[0] === g.pace)) g.pace = 'normal';
+  if (g.targetWeight == null) g.targetWeight = '';
+  if (state.calorieSchema !== 1) {
+    const last = latestWeight(state);
+    if (last && state.profile) state.profile.weight = num(last.kg);
+    state.calorieSchema = 1;
+  }
+  return state;
+}
+function trainingEnergy(w) {
+  const today = dkey(), start = addDays(today, -6);
+  let total = 0;
+  const loggedDays = new Set();
+  (Array.isArray(S.workouts) ? S.workouts : []).forEach(x => {
+    if (!x) return;
+    const d = x.d || x.date;
+    if (!(d >= start && d <= today)) return;
+    loggedDays.add(d);
+    const k = num(x.kcal) > 0 ? num(x.kcal) * 0.85 : Math.max(0, num(x.minutes)) * 4 * 3.5 * w / 200;
+    total += Math.max(0, k);
+  });
+  // Los entrenamientos planeados para los próximos días cuentan si todavía no hay registro.
+  const plan = S.coachPlan;
+  if (plan && Array.isArray(plan.days)) {
+    const end = addDays(today, 7);
+    let planned = 0, plannedCount = 0;
+    plan.days.forEach(d => {
+      if (!d || !d.routine || !(d.date >= today && d.date < end)) return;
+      if (loggedDays.has(d.date)) return;
+      const minutes = num(d.minutes) || num(d.routine.estMin) || num(d.routine.targetMin) || 45;
+      planned += minutes * 4 * 3.5 * w / 200; plannedCount++;
+    });
+    if (plannedCount) {
+      // Usa el mayor de los dos promedios para no sumar dos veces el mismo entrenamiento.
+      total = Math.max(total, planned);
+    }
+  }
+  return total / 7;
+}
 function calc() {
-  const p = S.profile;
-  const age = num(p.age, 15), w = num(p.weight, 63), h = num(p.height, 170), sex = p.sex || 'm';
+  const p = S.profile, g = S.goal || { type: 'mantener' };
+  const last = latestWeight();
+  const age = num(p.age, 15), w = last ? num(last.kg) : num(p.weight, 63), h = num(p.height, 170), sex = p.sex || 'm';
   const bmi = w / Math.pow(h / 100, 2);
-  const bmr = 10 * w + 6.25 * h - 5 * age + (sex === 'f' ? -161 : 5);
-  const tdee = bmr * num(p.activity, 1.55);
+  const bmr = Math.max(0, 10 * w + 6.25 * h - 5 * age + (sex === 'f' ? -161 : 5));
+  const activity = clamp(num(p.activity, 1.55), 1.2, 1.9);
+  const baseTdee = bmr * activity;
+  const trainingDaily = trainingEnergy(w);
+  // La actividad elegida ya incluye ejercicio habitual: solo se suma lo que la supere.
+  const includedTraining = bmr * Math.max(0, activity - 1.2);
+  const trainingExtra = Math.round(Math.min(bmr * 0.35, Math.max(0, trainingDaily - includedTraining)));
+  const tdee = baseTdee + trainingExtra;
   const teen = age < 18;
   const floor = Math.max(bmr, teen ? (sex === 'f' ? 1600 : 1800) : (sex === 'f' ? 1400 : 1600));
-  let target = tdee, note = '';
-  const g = S.goal.type;
-  if (g === 'bajar') {
-    const want = tdee * 0.85; // déficit moderado del 15%
-    target = Math.max(want, Math.min(floor, tdee));
-    if (target > want + 1) note = 'Ajustamos tu objetivo para que no baje del mínimo seguro para tu edad y tu metabolismo.';
-    if (tdee <= floor) note = 'Tu gasto estimado ya está en el mínimo seguro, así que tu objetivo se queda en mantenimiento. Enfócate en comer bien y moverte.';
-  } else if (g === 'musculo') target = tdee * 1.1;
+  const paceKey = PACES.some(x => x[0] === g.pace) ? g.pace : 'normal';
+  const selectedPace = (PACES.find(x => x[0] === paceKey) || PACES[1])[2];
+  const pace = teen ? Math.min(selectedPace, 0.5) : selectedPace;
+  const goalWeight = num(g.targetWeight);
+  const minWeight = minHealthyWeight(age, sex, h);
+  const notes = [];
+  let mode = g.type === 'bajar' ? 'bajar' : g.type === 'musculo' ? 'musculo' : 'mantener';
+  let reached = false, blocked = false;
+  const err = goalWeightError(g.targetWeight, age, sex, h);
+  if (err) {
+    blocked = true; mode = 'mantener';
+    notes.push(err + ' Mientras no corrijas tu meta, usaremos calorías de mantenimiento.');
+  } else if (mode === 'bajar') {
+    if (goalWeight > 0 && w <= goalWeight) {
+      reached = true; mode = 'mantener'; notes.push('Ya alcanzaste tu peso meta. Ahora tus calorías son para mantenerlo.');
+    } else if (bmi < minHealthyBmi(age, sex)) {
+      blocked = true; mode = 'mantener'; notes.push('Tu peso actual está por debajo del IMC saludable para tu edad. No se aplicará un déficit.');
+    }
+  } else if (mode === 'musculo' && goalWeight > 0 && w >= goalWeight) {
+    reached = true; mode = 'mantener'; notes.push('Ya alcanzaste o superaste tu peso meta para ganar. Ahora tus calorías son para mantener tu peso.');
+  }
+  let requested = 0, target = tdee;
+  if (mode === 'bajar') {
+    requested = pace * 7700 / 7;
+    let deficit = requested;
+    if (teen) deficit = Math.min(deficit, tdee * 0.25);
+    // Acerca la meta suavemente durante la última semana.
+    if (goalWeight > 0) deficit = Math.min(deficit, Math.max(50, (w - goalWeight) * 7700 / 7));
+    target = tdee - deficit;
+    if (target < floor) {
+      target = Math.max(floor, Math.min(tdee, floor));
+      notes.push('Ajustamos tu objetivo para que no baje del mínimo seguro para tu edad y tu metabolismo. Por eso puedes tardar más en llegar a tu meta.');
+    }
+  } else if (mode === 'musculo') {
+    // Superávit moderado para ganar músculo con menos grasa.
+    const gainPace = paceKey === 'suave' ? 0.1 : paceKey === 'rapido' ? 0.3 : 0.2;
+    requested = gainPace * 7700 / 7;
+    let surplus = Math.min(requested, teen ? 300 : 500, Math.max(150, tdee * 0.15));
+    if (goalWeight > 0) surplus = Math.min(surplus, Math.max(50, (goalWeight - w) * 7700 / 7));
+    target = tdee + surplus;
+  }
   target = Math.round(target / 10) * 10;
-  // macros
-  let prot = (g === 'bajar' ? 1.8 : g === 'musculo' ? 1.7 : 1.5) * w;
-  let fat = Math.max(0.8 * w, target * 0.25 / 9);
+  if (target < floor) {
+    target = Math.ceil(floor / 10) * 10;
+    if (mode !== 'bajar' && !notes.some(n => n.includes('mínimo seguro'))) notes.push('Tu objetivo se ajustó al mínimo seguro para tu edad y tu metabolismo.');
+  }
+  let delta = Math.round(tdee - target); // positivo = déficit
+  if (mode === 'bajar' && delta <= 5) { delta = 0; }
+  const effectivePace = mode === 'bajar' ? Math.max(0, (tdee - target) * 7 / 7700) : mode === 'musculo' ? Math.max(0, (target - tdee) * 7 / 7700) : 0;
+  let eta = '', etaDays = 0;
+  if (goalWeight > 0 && !blocked && effectivePace > 0.005 && ((mode === 'bajar' && w > goalWeight) || (mode === 'musculo' && w < goalWeight))) {
+    etaDays = Math.ceil(Math.abs(w - goalWeight) / effectivePace * 7 - 1e-7);
+    if (etaDays <= 3650) eta = addDays(dkey(), etaDays);
+  }
+  // En personas con peso elevado, usa un peso de referencia para no elevar en exceso la proteína.
+  const refBmi = teen ? 25 : 27;
+  const refW = bmi > (teen ? 28 : 30) ? refBmi * Math.pow(h / 100, 2) + 0.25 * (w - refBmi * Math.pow(h / 100, 2)) : w;
+  let prot = (mode === 'bajar' ? 1.8 : mode === 'musculo' ? 1.7 : 1.5) * refW;
+  let fat = Math.max(0.8 * refW, target * 0.25 / 9);
   let carbs = (target - prot * 4 - fat * 9) / 4;
-  if (carbs < 0) { carbs = 0; }
-  return { age, w, h, sex, teen, bmi, bmr, tdee, floor, target, prot: r0(prot), fat: r0(fat), carbs: r0(carbs), note };
+  if (carbs < target * 0.25 / 4) {
+    fat = Math.max(Math.min(fat, 0.7 * refW), fat - (target * 0.25 / 4 - carbs) * 4 / 9);
+    carbs = (target - prot * 4 - fat * 9) / 4;
+  }
+  if (carbs < 0) { fat = Math.max(0, (target - prot * 4) / 9); carbs = 0; }
+  return { age, w, h, sex, teen, bmi, bmr, baseTdee, trainingDaily, trainingExtra, tdee, floor, target, prot: r0(prot), fat: r0(fat), carbs: r0(carbs), note: notes.join(' '), mode, pace, paceKey, requested, delta, effectivePace, goalWeight, minWeight, eta, etaDays, reached, blocked };
 }
 function bmiLabel(b, teen) {
   if (teen) return 'En adolescentes el IMC se interpreta con tablas por edad y sexo; consúltalo con un profesional.';
@@ -351,7 +482,7 @@ function summaryCard(d, compact) {
     '<div class="ring-center"><b>' + r0(Math.abs(left)) + '</b><span>' + (left >= 0 ? 'kcal restantes' : 'kcal de más') + '</span></div></div>' +
     '<div class="macros">' + macroBar('Proteína', t.p, c.prot, 'var(--pink)') + macroBar('Carbs', t.c, c.carbs, 'var(--blue)') + macroBar('Grasa', t.f, lim.f, 'var(--orange)') +
     '<div class="small muted" style="margin-top:2px">' + r0(t.kcal) + ' consumidas · meta ' + lim.kcal + (burned ? ' · 🔥 ' + r0(burned) + ' quemadas' : '') + '</div></div></div>' +
-    (compact ? '' : '<hr class="sep"><div class="grid3"><div class="stat"><b>' + r1(t.fi) + ' g</b><span>Fibra</span></div><div class="stat"><b>' + r1(t.az) + ' g</b><span>Azúcar</span></div><div class="stat"><b>' + r0(t.na) + ' mg</b><span>Sodio</span></div></div>') + (typeof limSummaryHtml === 'function' ? limSummaryHtml(d) : '') + '</div>';
+    (!compact && profileOk() ? '<details style="margin-top:10px"><summary class="small">Ver desglose de calorías</summary><div style="margin-top:8px">' + targetsHtml() + '</div><button type="button" class="btn sm ghost" data-act="open-profile" style="margin-top:8px">Cambiar peso meta y ritmo</button></details>' : '') + (compact ? '' : '<hr class="sep"><div class="grid3"><div class="stat"><b>' + r1(t.fi) + ' g</b><span>Fibra</span></div><div class="stat"><b>' + r1(t.az) + ' g</b><span>Azúcar</span></div><div class="stat"><b>' + r0(t.na) + ' mg</b><span>Sodio</span></div></div>') + (typeof limSummaryHtml === 'function' ? limSummaryHtml(d) : '') + '</div>';
 }
 function waterCard(d) {
   const ml = S.water[d] || 0, goal = S.waterGoal || 2000, cups = Math.round(goal / 250), done = Math.floor(ml / 250);
@@ -715,7 +846,12 @@ function parseJSON(txt) {
 }
 function profileContext() {
   const c = calc(); const p = S.profile;
-  return 'Perfil: ' + (p.name || 'usuario') + ', ' + c.age + ' años, sexo ' + (c.sex === 'f' ? 'femenino' : 'masculino') + ', peso ' + c.w + ' kg, estatura ' + c.h + ' cm, nivel ' + (p.level || 'principiante') + '. Objetivo: ' + goalLabel(S.goal.type) + (S.goal.targetWeight ? ' (peso meta ' + S.goal.targetWeight + ' kg)' : '') + '. Meta diaria: ' + c.target + ' kcal, proteína ' + c.prot + ' g, carbohidratos ' + c.carbs + ' g, grasa ' + c.fat + ' g.';
+  return 'Perfil: ' + (p.name || 'usuario') + ', ' + c.age + ' años, sexo ' + (c.sex === 'f' ? 'femenino' : 'masculino') + ', peso ' + c.w + ' kg, estatura ' + c.h + ' cm, nivel ' + (p.level || 'principiante') + '. Objetivo: ' + goalLabel(S.goal.type) + (S.goal.targetWeight ? ' (peso meta ' + S.goal.targetWeight + ' kg)' : '') + '. Meta diaria: ' + c.target + ' kcal, proteína ' + c.prot + ' g, carbohidratos ' + c.carbs + ' g, grasa ' + c.fat + ' g.' +
+    ' Desglose: metabolismo basal ' + r0(c.bmr) + ' kcal, gasto total ' + r0(c.tdee) + ' kcal (incluye ' + r0(c.trainingExtra) + ' kcal adicionales por entrenamiento), ' +
+    (c.mode === 'bajar' ? 'déficit ' + Math.max(0, r0(c.tdee) - c.target) : c.mode === 'musculo' ? 'superávit ' + Math.max(0, c.target - r0(c.tdee)) : 'mantenimiento, ajuste 0') + ' kcal.' +
+    (c.goalWeight ? ' Fecha estimada: ' + goalDateText(c) + '.' : '') +
+    (c.note ? ' Nota: ' + c.note : '') + ' Respeta esta meta y nunca recomiendes menos del mínimo seguro de ' + Math.ceil(c.floor) + ' kcal.' +
+    (c.teen ? ' Es menor de edad: recomienda consultar a un nutriólogo.' : '');
 }
 const SAFETY_SYS = 'Eres un coach de fitness y nutrición amable que habla en español de México. El usuario puede ser adolescente: da recomendaciones seguras y moderadas, nunca dietas extremas, ayunos, restricciones severas, suplementos para bajar de peso ni lenguaje que promueva obsesión con el peso o el cuerpo. Prioriza comida real, descanso, hidratación y técnica. Si algo parece médico o riesgoso, recomienda consultar a un médico, nutriólogo o entrenador adulto. No inventes datos médicos.';
 
@@ -1399,7 +1535,7 @@ function migrateWorkouts(state) {
     if (ex.type === 'rounds') ex.sets.forEach(s => { if (!num(s.rounds)) s.rounds = 1; });
   }));
   if (changed) state.workoutSchema = 2;
-  return state;
+  return migrateCalories(state);
 }
 function exerciseMet(name, fallback = 5) {
   const lib = exByName(name); if (lib && lib.met) return lib.met;
@@ -2877,7 +3013,7 @@ function pesoHtml() {
   const cur = ws.length ? ws[ws.length - 1].kg : num(S.profile.weight);
   const first = ws.length ? ws[0].kg : cur;
   const c = calc();
-  let h = '<div class="card"><div class="between"><h3>⚖️ Peso corporal</h3><button class="btn primary sm" data-act="log-weight">＋ Registrar</button></div><div class="grid3" style="margin:10px 0"><div class="stat"><b>' + (cur || '—') + '</b><span>kg actual</span></div><div class="stat"><b>' + (ws.length > 1 ? ((cur - first) > 0 ? '+' : '') + r1(cur - first) : '—') + '</b><span>kg cambio</span></div><div class="stat"><b>' + (S.goal.targetWeight || '—') + '</b><span>kg meta</span></div></div>' + lineChart(ws.map(w => ({ v: w.kg, l: fmtShort(w.d) })), { goal: num(S.goal.targetWeight) || undefined }) + '</div>';
+  let h = '<div class="card"><div class="between"><h3>⚖️ Peso corporal</h3><button class="btn primary sm" data-act="log-weight">＋ Registrar</button></div><div class="grid3" style="margin:10px 0"><div class="stat"><b>' + (cur || '—') + '</b><span>kg actual</span></div><div class="stat"><b>' + (ws.length > 1 ? ((cur - first) > 0 ? '+' : '') + r1(cur - first) : '—') + '</b><span>kg cambio</span></div><div class="stat"><b>' + (S.goal.targetWeight || '—') + '</b><span>kg meta</span></div></div>' + lineChart(ws.map(w => ({ v: w.kg, l: fmtShort(w.d) })), { goal: num(S.goal.targetWeight) || undefined }) + (profileOk() ? '<details style="margin-top:10px"><summary>Ver desglose de calorías</summary><div style="margin-top:8px">' + targetsHtml() + '</div></details><button type="button" class="btn sm ghost" data-act="open-profile" style="margin-top:8px">Cambiar peso meta y ritmo</button>' : '') + '</div>';
   if (ws.length) h += '<div class="card list">' + ws.slice().reverse().slice(0, 10).map(w => '<div class="item"><div class="grow"><b>' + w.kg + ' kg</b><span>' + fmtDate(w.d) + ' ' + fmtShort(w.d) + '</span></div><button class="icon-btn" data-act="del-weight" data-d="' + w.d + '" style="width:32px;height:32px">🗑️</button></div>').join('') + '</div>';
   h += '<div class="grid2"><div class="card tight"><h3>🔥 Racha</h3><div style="font-size:26px;font-weight:900;margin-top:6px">' + streak() + ' días</div><div class="small muted">Días seguidos registrando algo</div></div><div class="card tight"><h3>📐 IMC</h3><div style="font-size:26px;font-weight:900;margin-top:6px">' + (profileOk() ? r1(c.bmi) : '—') + '</div><div class="small muted">' + (profileOk() ? bmiLabel(c.bmi, c.teen) : 'Completa tu perfil') + '</div></div></div>';
   h += weeklySummaryCard();
@@ -2982,41 +3118,106 @@ function calendarHtml() {
 function openCalendar() { closeAllSheets(); P_TAB = 'calendario'; go('progreso'); }
 
 /* ===================== perfil / ajustes / herramientas ===================== */
+function paceLabel(k, type, v) {
+  return type === 'musculo' ? 'ganar ' + ({suave: '0.1', normal: '0.2', rapido: '0.3'}[k]) + ' kg/sem' : v + ' kg/sem';
+}
+function paceSelect(id) {
+  const g = S.goal || {};
+  return '<label class="f" for="' + id + '">Ritmo semanal</label><select class="inp" id="' + id + '"' + (g.type === 'mantener' ? ' disabled' : '') + '>' +
+    PACES.map(([k, l, v]) => '<option value="' + k + '"' + ((g.pace || 'normal') === k ? ' selected' : '') + '>' + l + ' · ' + paceLabel(k, g.type, v) + '</option>').join('') + '</select>';
+}
+function updatePaceOptions(root, id, type) {
+  const el = $('#' + id, root); if (!el) return;
+  [...el.options].forEach(o => { const x = PACES.find(p => p[0] === o.value); if (x) o.textContent = x[1] + ' · ' + paceLabel(x[0], type, x[2]); });
+  el.disabled = type === 'mantener';
+}
 function profileForm(prefix = '') {
-  const p = S.profile, g = S.goal;
+  const p = S.profile, g = S.goal, last = latestWeight();
   return '<label class="f">Nombre</label><input class="inp" id="' + prefix + 'pname" value="' + esc(p.name) + '" placeholder="Tu nombre">' +
     '<div class="grid2"><div><label class="f">Edad</label><input class="inp" id="' + prefix + 'page" type="number" inputmode="numeric" value="' + esc(p.age) + '"></div><div><label class="f">Sexo</label><select class="inp" id="' + prefix + 'psex"><option value="m"' + (p.sex !== 'f' ? ' selected' : '') + '>Hombre</option><option value="f"' + (p.sex === 'f' ? ' selected' : '') + '>Mujer</option></select></div>' +
-    '<div><label class="f">Peso (kg)</label><input class="inp" id="' + prefix + 'pweight" type="number" inputmode="decimal" step="0.1" value="' + esc(p.weight) + '"></div><div><label class="f">Estatura (cm)</label><input class="inp" id="' + prefix + 'pheight" type="number" inputmode="decimal" value="' + esc(p.height) + '"></div></div>' +
+    '<div><label class="f">Peso (kg)</label><input class="inp" id="' + prefix + 'pweight" type="number" inputmode="decimal" step="0.1" value="' + esc(last ? last.kg : p.weight) + '"></div><div><label class="f">Estatura (cm)</label><input class="inp" id="' + prefix + 'pheight" type="number" inputmode="decimal" value="' + esc(p.height) + '"></div></div>' +
     '<label class="f">Nivel de actividad</label><select class="inp" id="' + prefix + 'pact">' + ACTS.map(a => '<option value="' + a[0] + '"' + (num(p.activity) === a[0] ? ' selected' : '') + '>' + a[1] + ' · ' + a[2] + '</option>').join('') + '</select>' +
     '<label class="f">Objetivo</label><div class="seg" id="' + prefix + 'pgoal">' + [['bajar', 'Bajar de peso'], ['musculo', 'Ganar músculo'], ['mantener', 'Mantener']].map(([k, l]) => '<button type="button" data-v="' + k + '" class="' + (g.type === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>' +
-    '<label class="f">Peso meta (kg, opcional)</label><input class="inp" id="' + prefix + 'ptarget" type="number" inputmode="decimal" step="0.1" value="' + esc(g.targetWeight) + '">';
+    '<label class="f" for="' + prefix + 'ptarget">Peso meta (kg, opcional)</label><input class="inp" id="' + prefix + 'ptarget" type="number" inputmode="decimal" step="0.1" value="' + esc(g.targetWeight) + '">' +
+    '<div class="note warn" id="' + prefix + 'ptargetError" role="alert" style="display:none;margin-top:8px"></div>' + paceSelect(prefix + 'ppace');
 }
-function readProfileForm(root, prefix = '') {
+function readProfileForm(root, prefix = '', changedId = '') {
   const v = (id) => $('#' + prefix + id, root)?.value;
   const p = S.profile;
-  p.name = (v('pname') || '').trim(); p.age = num(v('page')); p.sex = v('psex'); p.weight = num(v('pweight')); p.height = num(v('pheight')); p.activity = num(v('pact'), 1.55);
+  const age = num(v('page')), h = num(v('pheight')), sex = v('psex'), w = num(v('pweight'));
+  const raw = v('ptarget') || '';
+  const err = goalWeightError(raw, age || num(p.age, 15), sex || p.sex, h || num(p.height, 170));
+  const box = $('#' + prefix + 'ptargetError', root);
+  if (box) { box.textContent = err; box.style.display = err ? '' : 'none'; }
+  if (err) return false;
+  if (!(age >= 10 && age <= 100) || !(w >= 25 && w <= 300) || !(h >= 100 && h <= 230)) {
+    if (box) { box.textContent = 'Revisa edad (10–100), peso (25–300 kg) y estatura (100–230 cm).'; box.style.display = ''; }
+    return false;
+  }
+  const last = latestWeight(), current = last ? num(last.kg) : num(p.weight);
+  p.name = (v('pname') || '').trim(); p.age = age; p.sex = sex; p.weight = w; p.height = h; p.activity = num(v('pact'), 1.55);
   const on = $('#' + prefix + 'pgoal button.on', root); if (on) S.goal.type = on.dataset.v;
-  S.goal.targetWeight = v('ptarget') ? num(v('ptarget')) : '';
-  if (p.weight && !S.weights.some(w => w.d === dkey())) S.weights.push({ d: dkey(), kg: p.weight });
-  else if (p.weight) { const w = S.weights.find(w => w.d === dkey()); if (w && prefix === '') w.kg = p.weight; }
+  S.goal.targetWeight = raw ? num(raw) : '';
+  const pace = v('ppace');
+  S.goal.pace = PACES.some(x => x[0] === pace) ? pace : (PACES.some(x => x[0] === S.goal.pace) ? S.goal.pace : 'normal');
+  updatePaceOptions(root, prefix + 'ppace', S.goal.type);
+  if (w !== current) setTodayWeight(w);
   save();
+  return true;
 }
-function bindGoalSeg(root, prefix = '') { $$('#' + prefix + 'pgoal button', root).forEach(b => b.onclick = () => { $$('#' + prefix + 'pgoal button', root).forEach(x => x.classList.toggle('on', x === b)); }); }
+function bindGoalSeg(root, prefix = '') {
+  $$('#' + prefix + 'pgoal button', root).forEach(b => b.onclick = () => {
+    $$('#' + prefix + 'pgoal button', root).forEach(x => x.classList.toggle('on', x === b));
+    updatePaceOptions(root, prefix + 'ppace', b.dataset.v);
+  });
+}
+function goalDateText(c) {
+  if (c.mode === 'mantener') return c.reached ? 'Meta alcanzada · mantenimiento' : c.blocked ? 'No disponible hasta corregir la meta' : 'Mantener tu peso actual';
+  if (!c.goalWeight) return 'Agrega un peso meta para estimar la fecha';
+  if (!c.eta) return 'Sin fecha estimada con el ritmo actual';
+  return parseD(c.eta).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' }) + ' (~' + (c.etaDays < 14 ? c.etaDays + ' días' : r1(c.etaDays / 7) + ' semanas') + ')';
+}
 function targetsHtml() {
   const c = calc();
   if (!profileOk()) return '<div class="note">Completa tu perfil para ver tus cálculos.</div>';
-  return '<div class="grid3"><div class="stat"><b>' + r1(c.bmi) + '</b><span>IMC</span></div><div class="stat"><b>' + r0(c.bmr) + '</b><span>TMB kcal</span></div><div class="stat"><b>' + r0(c.tdee) + '</b><span>Mantenimiento</span></div></div>' +
-    '<div class="card tight" style="margin-top:10px;background:var(--acc-soft)"><div class="between"><b>Objetivo diario</b><b style="font-size:20px">' + c.target + ' kcal</b></div><div class="grid3" style="margin-top:8px"><div class="stat"><b>' + c.prot + ' g</b><span>Proteína</span></div><div class="stat"><b>' + c.carbs + ' g</b><span>Carbs</span></div><div class="stat"><b>' + c.fat + ' g</b><span>Grasa</span></div></div></div>' +
-    (c.note ? '<div class="note" style="margin-top:8px">' + esc(c.note) + '</div>' : '') +
-    '<p class="small muted" style="margin-top:8px">' + esc(bmiLabel(c.bmi, c.teen)) + '</p>' +
-    (c.teen ? '<div class="note warn">Si eres menor de 18 años, consulta a tu médico o nutriólogo antes de cambiar tu alimentación o entrenamiento. Estos números son orientativos y moderados.</div>' : '');
+  const line = (label, value, id) => '<div class="between" style="gap:12px;padding:6px 0"><span>' + label + '</span><b data-cal="' + id + '" style="text-align:right">' + value + '</b></div>';
+  const adjustment = c.mode === 'bajar' ? Math.max(0, r0(c.tdee) - c.target) : c.mode === 'musculo' ? Math.max(0, c.target - r0(c.tdee)) : 0;
+  const shownAdjustment = c.mode !== 'mantener' && Math.abs(adjustment - c.requested) <= 10 ? r0(c.requested) : adjustment;
+  const lim = typeof limValues === 'function' ? limValues() : null;
+  return '<div class="small calorie-breakdown">' +
+    line('Peso actual', r1(c.w) + ' kg · IMC ' + r1(c.bmi), 'calWeight') +
+    line('Metabolismo basal (TMB)', r0(c.bmr) + ' kcal', 'calBmr') +
+    line('Con tu nivel de actividad', r0(c.baseTdee) + ' kcal', 'calBase') +
+    (c.trainingDaily > 0 ? line('Entrenamiento adicional', '+' + r0(c.trainingExtra) + ' kcal', 'calTraining') : '') +
+    line('Gasto total (TDEE)', r0(c.tdee) + ' kcal', 'calTdee') +
+    line(c.mode === 'musculo' ? 'Superávit' : 'Déficit', (c.mode === 'musculo' ? '+' : '−') + shownAdjustment + ' kcal', 'calDeficit') +
+    (c.mode !== 'mantener' ? '<div class="muted" style="padding-bottom:5px">Ritmo estimado: ' + Math.round(c.effectivePace * 100) / 100 + ' kg/sem. ' + (c.mode === 'bajar' && Math.abs(adjustment - c.requested) > 10 ? 'Déficit solicitado: ' + r0(c.requested) + ' kcal; se redujo por seguridad. ' : '') + '</div>' : '') +
+    (c.trainingDaily > 0 ? '<div class="muted" style="padding-bottom:5px">Tu nivel de actividad ya incluye parte del ejercicio; solo sumamos el entrenamiento adicional.</div>' : '') +
+    line('Fecha estimada', esc(goalDateText(c)), 'calEta') + '</div>' +
+    '<div class="card tight" style="margin-top:10px;background:var(--acc-soft)"><div class="between"><b>Objetivo diario</b><b data-cal="calTarget" style="font-size:20px">' + c.target + ' kcal</b></div><div class="grid3" style="margin-top:8px"><div class="stat"><b>' + c.prot + ' g</b><span>Proteína</span></div><div class="stat"><b>' + c.carbs + ' g</b><span>Carbs</span></div><div class="stat"><b>' + c.fat + ' g</b><span>Grasa</span></div></div></div>' +
+    (lim && Math.round(lim.kcal) !== c.target ? '<div class="note" style="margin-top:8px">Tienes un límite personalizado de ' + r0(lim.kcal) + ' kcal. En Ajustes puedes volver a los valores recomendados.</div>' : '') +
+    (c.note ? '<div class="note warn" style="margin-top:8px">' + esc(c.note) + '</div>' : '') +
+    '<p class="small muted" style="margin-top:8px">' + esc(bmiLabel(c.bmi, c.teen)) + ' Peso mínimo permitido para tu estatura: ' + r1(c.minWeight) + ' kg.</p>' +
+    (c.teen ? '<div class="note warn">Como tienes menos de 18 años y sigues creciendo, consulta a un nutriólogo o a tu médico antes de reducir calorías. El ritmo máximo es de 0.5 kg por semana y respetamos un mínimo seguro.</div>' : '');
 }
 function openProfile() {
   const sh = openSheet('Mi perfil y objetivo', profileForm() + '<div id="ptargets" style="margin-top:14px">' + targetsHtml() + '</div>', { footer: '<button class="btn primary block" id="psave">Guardar</button>' });
   bindGoalSeg(sh.el);
-  const recalc = () => { const tmp = JSON.stringify([S.profile, S.goal]); readProfileForm(sh.el); $('#ptargets', sh.el).innerHTML = targetsHtml(); };
+  const recalc = () => {
+    if (readProfileForm(sh.el)) { $('#ptargets', sh.el).innerHTML = targetsHtml(); render(); }
+  };
   sh.el.addEventListener('change', recalc);
-  $('#psave', sh.el).onclick = () => { readProfileForm(sh.el); closeAllSheets(); render(); toast('Perfil guardado'); };
+  $$('#pgoal button', sh.el).forEach(b => b.addEventListener('click', recalc));
+  let timer;
+  $('#ptarget', sh.el).addEventListener('input', e => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (e.target.isConnected) recalc(); }, 450);
+  });
+  $('#psave', sh.el).onclick = () => {
+    clearTimeout(timer);
+    if (!readProfileForm(sh.el)) { const b = $('#ptargetError', sh.el); if (b) b.scrollIntoView({ block: 'center' }); return; }
+    closeAllSheets(); render(); toast('Perfil guardado');
+  };
 }
 function openSettings() {
   const st = S.settings, rm = st.reminders;
@@ -3193,12 +3394,12 @@ function showOnboarding() {
   if (ONB === 0) h += '<div style="text-align:center;margin-top:30px"><img src="icons/icon-192.png" width="110" height="110" style="border-radius:28px"><h1 style="font-size:34px;margin-top:18px">Bienvenido a Fit<span class="acc">IA</span></h1><p class="sub" style="font-size:15px">Rutinas, box, comida y progreso. Funciona sin conexión.</p></div><div class="card"><div class="item"><div class="ico">🍽️</div><div class="grow"><b>Registra tu comida</b><span>Foto, código de barras, texto o búsqueda</span></div></div><div class="item"><div class="ico">🥊</div><div class="grow"><b>Entrena</b><span>Rutinas, rounds de box y temporizador</span></div></div><div class="item"><div class="ico">✨</div><div class="grow"><b>Coach IA</b><span>Planes y consejos (opcional, con tu clave)</span></div></div></div>';
   if (ONB === 1) h += '<h1>Sobre ti</h1><p class="sub">Para calcular tus calorías.</p>' + profileForm('o').replace(/<label class="f">Objetivo[\s\S]*$/, '');
   if (ONB === 2) {
-    h += '<h1>Tu objetivo</h1><p class="sub">Lo puedes cambiar cuando quieras.</p>' + [['bajar', '🔥', 'Bajar de peso', 'Déficit moderado y seguro'], ['musculo', '💪', 'Ganar músculo', 'Un poco más de calorías y fuerza'], ['mantener', '⚖️', 'Mantener', 'Mantener tu peso y estar en forma']].map(([k, e, l, s]) => '<button class="opt ' + (S.goal.type === k ? 'on' : '') + '" data-goal="' + k + '"><span class="e">' + e + '</span><div>' + l + '<small>' + s + '</small></div></button>').join('') + '<label class="f">Peso meta (kg, opcional)</label><input class="inp" id="otarget" type="number" inputmode="decimal" value="' + esc(S.goal.targetWeight) + '">';
+    h += '<h1>Tu objetivo</h1><p class="sub">Lo puedes cambiar cuando quieras.</p>' + [['bajar', '🔥', 'Bajar de peso', 'Déficit moderado y seguro'], ['musculo', '💪', 'Ganar músculo', 'Un poco más de calorías y fuerza'], ['mantener', '⚖️', 'Mantener', 'Mantener tu peso y estar en forma']].map(([k, e, l, s]) => '<button class="opt ' + (S.goal.type === k ? 'on' : '') + '" data-goal="' + k + '"><span class="e">' + e + '</span><div>' + l + '<small>' + s + '</small></div></button>').join('') + '<label class="f">Peso meta (kg, opcional)</label><input class="inp" id="otarget" type="number" inputmode="decimal" step="0.1" value="' + esc(S.goal.targetWeight) + '"><div class="note warn" id="otargetError" role="alert" style="display:none;margin-top:8px"></div>' + paceSelect('opace');
   }
   if (ONB === 3) h += '<h1>Tu plan diario</h1><p class="sub">Calculado con la fórmula Mifflin-St Jeor.</p>' + targetsHtml() + '<div class="note" style="margin-top:10px">📲 Para instalarla: iPhone → Safari → Compartir → Agregar a inicio. Android → Chrome → Instalar app.</div>';
   h += '<div class="row" style="margin-top:20px">' + (ONB > 0 ? '<button class="btn" id="oback">Atrás</button>' : '') + '<button class="btn primary block" id="onext">' + (ONB === 3 ? '¡Empezar!' : 'Continuar') + '</button></div></div>';
   o.innerHTML = h;
-  $$('[data-goal]', o).forEach(b => b.onclick = () => { S.goal.type = b.dataset.goal; $$('[data-goal]', o).forEach(x => x.classList.toggle('on', x === b)); });
+  $$('[data-goal]', o).forEach(b => b.onclick = () => { S.goal.type = b.dataset.goal; $$('[data-goal]', o).forEach(x => x.classList.toggle('on', x === b)); updatePaceOptions(o, 'opace', S.goal.type); });
   if ($('#oback', o)) $('#oback', o).onclick = () => { ONB--; showOnboarding(); };
   $('#onext', o).onclick = () => {
     if (ONB === 1) {
@@ -3206,8 +3407,15 @@ function showOnboarding() {
       if (!(age >= 10 && age <= 100) || !(w >= 25 && w <= 300) || !(hh >= 100 && hh <= 230)) { toast('Revisa edad, peso y estatura'); return; }
       S.profile.name = $('#opname', o).value.trim(); S.profile.age = age; S.profile.sex = $('#opsex', o).value; S.profile.weight = w; S.profile.height = hh; S.profile.activity = num($('#opact', o).value, 1.55); save();
     }
-    if (ONB === 2) { S.goal.targetWeight = $('#otarget', o).value ? num($('#otarget', o).value) : ''; save(); }
-    if (ONB === 3) { S.onboarded = true; if (S.profile.weight && !S.weights.some(x => x.d === dkey())) S.weights.push({ d: dkey(), kg: num(S.profile.weight) }); save(); o.remove(); render(); return; }
+    if (ONB === 2) {
+      const raw = $('#otarget', o).value;
+      const err = goalWeightError(raw, num(S.profile.age), S.profile.sex, num(S.profile.height));
+      if (err) { const box = $('#otargetError', o); box.textContent = err; box.style.display = ''; return; }
+      S.goal.targetWeight = raw ? num(raw) : '';
+      S.goal.pace = $('#opace', o).value || 'normal';
+      save();
+    }
+    if (ONB === 3) { S.onboarded = true; if (S.profile.weight && (!latestWeight() || num(latestWeight().kg) !== num(S.profile.weight))) setTodayWeight(num(S.profile.weight)); save(); o.remove(); render(); return; }
     ONB++; showOnboarding();
   };
 }
@@ -3247,8 +3455,8 @@ document.addEventListener('click', async (ev) => {
     case 'water-cup': { const d = dkey(); const i = +ds.i; const cur = Math.floor((S.water[d] || 0) / 250); S.water[d] = (cur === i ? i - 1 : i) * 250; save(); checkBadges(); render(); break; }
     case 'log-sleep': if (window.FitIASleep) { FitIASleep.open(); break; } simpleLog('😴 Sueño', 'Horas dormidas anoche', S.sleep[dkey()] || '', v => { S.sleep[dkey()] = num(v); save(); checkBadges(); }); break;
     case 'log-steps': simpleLog('👟 Pasos', 'Pasos de hoy', S.steps[dkey()] || '', v => { S.steps[dkey()] = num(v); save(); }); break;
-    case 'log-weight': simpleLog('⚖️ Peso', 'Peso de hoy (kg)', S.weights.find(w => w.d === dkey())?.kg || S.profile.weight || '', v => { const kg = num(v); if (!kg) return; S.weights = S.weights.filter(w => w.d !== dkey()); S.weights.push({ d: dkey(), kg }); S.profile.weight = kg; save(); checkBadges(); }); break;
-    case 'del-weight': S.weights = S.weights.filter(w => w.d !== ds.d); save(); render(); break;
+    case 'log-weight': simpleLog('⚖️ Peso', 'Peso de hoy (kg)', latestWeight() ? latestWeight().kg : S.profile.weight || '', v => { const kg = num(v); if (!(kg >= 25 && kg <= 300)) { toast('Escribe un peso entre 25 y 300 kg'); return; } setTodayWeight(kg); save(); checkBadges(); }); break;
+    case 'del-weight': S.weights = S.weights.filter(w => w.d !== ds.d); { const last = latestWeight(); if (last) S.profile.weight = num(last.kg); } save(); render(); break;
     case 'log-measure': logMeasure(); break;
     case 'measure-sel': MEASURE = ds.k; render(); break;
     case 'ptab': P_TAB = ds.k; render(); break;
@@ -3312,8 +3520,10 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && ev.target.id === 'coachIn' && !ev.shiftKey) { ev.preventDefault(); coachSend(); }
 });
 
+let needsCalorieMigration = false;
+try { const old = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); needsCalorieMigration = !!old && old.calorieSchema !== 1; } catch (e) { console.warn(e); }
 migrateWorkouts(S);
-try { if (localStorage.getItem(LS_KEY) && S.workoutSchema === 2) save(); } catch (e) { console.warn(e); }
+try { if (localStorage.getItem(LS_KEY) && (S.workoutSchema === 2 || needsCalorieMigration)) save(); } catch (e) { console.warn(e); }
 
 /* ===================== rutina rápida con IA ===================== */
 const QR_FOCUS = [
