@@ -306,7 +306,7 @@ function targets(date,cfg=st().cfg){
    notes.push(tr.label+' · menos carbohidratos');
  }
  let kcal=base,adjust=0;
- if(cfg.auto){
+ if(cfg.auto&&!c.manual){
    // Compensate only half of recent excess, spread over the following three days.
    for(let back=1;back<=3;back++){
      const prev=addDays(date,-back);
@@ -319,7 +319,7 @@ function targets(date,cfg=st().cfg){
    adjust=base-kcal;
    if(adjust>=1)notes.push('Ajuste suave de −'+Math.round(adjust)+' kcal por el exceso de días anteriores');
  }
- if(tr.level==='descanso'||tr.level==='ligero'){
+ if(!c.manual&&(tr.level==='descanso'||tr.level==='ligero')){
    const extra=Math.max(0,Math.min(c.carbs*.08*4,base*.05,kcal-floor));
    kcal-=extra;carbs-=extra/4;
  }
